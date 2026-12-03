@@ -21,6 +21,9 @@
         <java.version>21</java.version>
         <springdoc.version>2.7.0</springdoc.version>
         <archunit.version>1.3.0</archunit.version>
+        <!-- Newer than Spring Boot 3.4's default (1.20.6): Docker Engine 29 (GitHub runners)
+             rejects the old Docker API version that 1.20.x asks for. -->
+        <testcontainers.version>1.21.4</testcontainers.version>
     </properties>
 
     <dependencies>
