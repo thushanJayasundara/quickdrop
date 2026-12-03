@@ -1,0 +1,35 @@
+name: user-service
+
+on:
+  push:
+    paths:
+      - "services/user-service/**"
+      - ".github/workflows/user-service.yml"
+  pull_request:
+    paths:
+      - "services/user-service/**"
+      - ".github/workflows/user-service.yml"
+
+defaults:
+  run:
+    working-directory: services/user-service
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: corretto
+          java-version: "21"
+          cache: maven
+
+      # Unit tests (surefire) + integration tests with Testcontainers (failsafe).
+      # GitHub's Ubuntu runners have Docker, so Testcontainers works out of the box.
+      - name: Build and test
+        run: mvn -B verify
+
+      - name: Build Docker image
+        run: docker build -t quickdrop/user-service:${{ github.sha }} .

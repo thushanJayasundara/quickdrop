@@ -1,0 +1,46 @@
+server:
+  port: 8082
+  shutdown: graceful
+
+spring:
+  application:
+    name: user-service
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/user_db}
+    username: ${SPRING_DATASOURCE_USERNAME:quickdrop}
+    password: ${SPRING_DATASOURCE_PASSWORD:quickdrop}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+  mvc:
+    problemdetails:
+      enabled: true
+
+quickdrop:
+  security:
+    jwk-set-uri: ${QUICKDROP_JWK_SET_URI:http://localhost:8081/realms/quickdrop/protocol/openid-connect/certs}
+    expected-issuer: ${QUICKDROP_EXPECTED_ISSUER:http://localhost:8081/realms/quickdrop}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health, info, prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  tracing:
+    sampling:
+      probability: 1.0
+  otlp:
+    tracing:
+      endpoint: ${MANAGEMENT_OTLP_TRACING_ENDPOINT:http://localhost:4318/v1/traces}
+
+logging:
+  structured:
+    format:
+      console: ecs

@@ -1,0 +1,64 @@
+// Package app holds the use cases. It depends only on the domain and on the ports below.
+// Adapters (Postgres, the in-memory fake) implement the ports; app never imports them.
+package app
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/thushanJayasundara/quickdrop/services/inventory-service/internal/domain"
+)
+
+// Errors the ports may return, on top of the domain errors.
+var (
+	ErrNotFound          = errors.New("not found")
+	ErrReservationExists = errors.New("a reservation for this order already exists")
+	ErrConflict          = errors.New("changed by another request, try again")
+	ErrUnknownStore      = errors.New("unknown store")
+)
+
+// StockRepository is everything the use cases need from storage.
+//
+// Each method is one atomic business operation: the adapter must do all of it in one
+// transaction, or none of it. That is how the "no overselling" rule survives many
+// parallel requests and many service instances.
+type StockRepository interface {
+	// CreateReservation reserves every line of r and saves r, all or nothing.
+	// Returns domain.ErrInsufficientStock if any line cannot be reserved (then nothing is reserved),
+	// or ErrReservationExists if the order already has a reservation.
+	CreateReservation(ctx context.Context, r *domain.Reservation) error
+
+	// FindReservationByOrder returns ErrNotFound if the order has no reservation.
+	FindReservationByOrder(ctx context.Context, orderID uuid.UUID) (*domain.Reservation, error)
+
+	// SaveCommitted stores a reservation the domain just moved PENDING -> COMMITTED:
+	// items leave the shelf (oldest lots first), ledger rows are written.
+	// Returns ErrConflict if the stored reservation is no longer PENDING.
+	SaveCommitted(ctx context.Context, r *domain.Reservation, at time.Time) error
+
+	// SaveReleased stores a reservation the domain just moved PENDING -> RELEASED or EXPIRED:
+	// the reserved quantities go back on sale. Returns ErrConflict if it is no longer PENDING.
+	SaveReleased(ctx context.Context, r *domain.Reservation) error
+
+	// FindExpiredReservations returns up to limit PENDING reservations whose time ran out.
+	FindExpiredReservations(ctx context.Context, now time.Time, limit int) ([]*domain.Reservation, error)
+
+	// Receive adds a delivery: a new lot, more stock on hand and a ledger row, in one transaction.
+	Receive(ctx context.Context, d Delivery) error
+
+	// StockLevels returns the stock of the given products in one store. Unknown products are left out.
+	StockLevels(ctx context.Context, storeID uuid.UUID, productIDs []uuid.UUID) ([]domain.StockItem, error)
+}
+
+// Delivery is one received lot.
+type Delivery struct {
+	StoreID   uuid.UUID
+	ProductID uuid.UUID
+	Quantity  int
+	ExpiresOn time.Time
+	RefID     uuid.UUID // purchase order id
+	At        time.Time
+}
