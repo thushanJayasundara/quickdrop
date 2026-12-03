@@ -16,6 +16,7 @@ import (
 	inventoryv1 "github.com/thushanJayasundara/quickdrop/services/inventory-service/gen/inventory/v1"
 	"github.com/thushanJayasundara/quickdrop/services/inventory-service/internal/app"
 	"github.com/thushanJayasundara/quickdrop/services/inventory-service/internal/domain"
+	"github.com/thushanJayasundara/quickdrop/services/inventory-service/internal/telemetry"
 )
 
 // Server implements the generated inventoryv1.InventoryServiceServer interface.
@@ -51,6 +52,7 @@ func (s *Server) ReserveStock(ctx context.Context, req *inventoryv1.ReserveStock
 	}
 
 	r, err := s.svc.Reserve(ctx, app.ReserveCommand{OrderID: orderID, StoreID: storeID, Lines: lines})
+	telemetry.Reservations.WithLabelValues(reservationResult(err)).Inc()
 	if err != nil {
 		return nil, s.toStatus(err)
 	}
@@ -166,6 +168,21 @@ func (s *Server) toStatus(err error) error {
 		// Unexpected: log the details, but don't leak internals (SQL, stack) to the caller.
 		s.log.Error("internal error", "err", err)
 		return status.Error(codes.Internal, "internal error")
+	}
+}
+
+// reservationResult labels a reservation attempt for the inventory_reservations_total metric.
+func reservationResult(err error) string {
+	switch {
+	case err == nil:
+		return "reserved"
+	case errors.Is(err, domain.ErrInsufficientStock):
+		return "insufficient_stock"
+	case errors.Is(err, domain.ErrInvalidQuantity), errors.Is(err, domain.ErrEmptyReservation),
+		errors.Is(err, domain.ErrDuplicateProduct), errors.Is(err, app.ErrUnknownStore):
+		return "rejected"
+	default:
+		return "error"
 	}
 }
 

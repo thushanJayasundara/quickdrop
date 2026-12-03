@@ -23,7 +23,7 @@ const store = "11111111-1111-1111-1111-111111111111"
 func newAPI(t *testing.T) (http.Handler, *app.Service) {
 	t.Helper()
 	svc := app.NewService(memory.New(), time.Now, 15*time.Minute)
-	return httpapi.New(svc, slog.New(slog.NewTextHandler(io.Discard, nil))), svc
+	return httpapi.New(svc, slog.New(slog.NewTextHandler(io.Discard, nil)), nil), svc
 }
 
 // do sends a request straight into the handler: no server, no port (httptest).
@@ -101,5 +101,34 @@ func TestErrors(t *testing.T) {
 				t.Errorf("error body is not problem+json")
 			}
 		})
+	}
+}
+
+// Each route must ask the guard for the right roles; health must stay public.
+func TestRoutesAskForTheRightRoles(t *testing.T) {
+	asked := map[string][]string{}
+	denyAll := func(roles ...string) func(http.Handler) http.Handler {
+		return func(http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				asked[r.Method+" "+r.Pattern] = roles
+				w.WriteHeader(http.StatusForbidden)
+			})
+		}
+	}
+	svc := app.NewService(memory.New(), time.Now, 15*time.Minute)
+	h := httpapi.New(svc, slog.New(slog.NewTextHandler(io.Discard, nil)), denyAll)
+
+	if rec := do(h, "GET", "/healthz", ""); rec.Code != http.StatusOK {
+		t.Errorf("health = %d, want 200 without a token", rec.Code)
+	}
+	if rec := do(h, "POST", "/api/inventory/stores/"+store+"/deliveries", "{}"); rec.Code != http.StatusForbidden {
+		t.Errorf("deliveries = %d, want the guard to block it", rec.Code)
+	}
+	if got := asked["POST POST /api/inventory/stores/{storeId}/deliveries"]; len(got) != 1 || got[0] != "ADMIN" {
+		t.Errorf("deliveries asked for roles %v, want [ADMIN]", got)
+	}
+	do(h, "GET", "/api/inventory/stores/"+store+"/stock?productId="+uuid.NewString(), "")
+	if got := asked["GET GET /api/inventory/stores/{storeId}/stock"]; len(got) != 2 {
+		t.Errorf("stock asked for roles %v, want [ADMIN PICKER]", got)
 	}
 }

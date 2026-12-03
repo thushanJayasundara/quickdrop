@@ -159,6 +159,25 @@ services:
       MANAGEMENT_OTLP_TRACING_ENDPOINT: http://otel-collector:4318/v1/traces
     ports: ["8082:8082"]
 
+  inventory-service:
+    profiles: ["apps"]
+    build: ../services/inventory-service
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      keycloak:
+        condition: service_started
+    environment:
+      DATABASE_URL: postgres://quickdrop:quickdrop@postgres:5432/inventory_db?sslmode=disable
+      KAFKA_BROKERS: kafka:9092
+      JWKS_URL: http://keycloak:8080/realms/quickdrop/protocol/openid-connect/certs
+      EXPECTED_ISSUER: http://localhost:8081/realms/quickdrop
+    ports:
+      - "8088:8088"   # REST + /metrics
+      - "9088:9088"   # gRPC
+
 volumes:
   postgres-data:
   mongo-data:

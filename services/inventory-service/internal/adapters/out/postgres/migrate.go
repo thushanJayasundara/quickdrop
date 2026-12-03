@@ -3,6 +3,9 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"os"
+	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -25,4 +28,21 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 		return fmt.Errorf("migrate: %w", err)
 	}
 	return nil
+}
+
+// SetMigrationLogger sends goose's messages through the service's JSON logger,
+// so every log line has the same format.
+func SetMigrationLogger(log *slog.Logger) {
+	goose.SetLogger(gooseLogger{log.With("component", "migrations")})
+}
+
+type gooseLogger struct{ log *slog.Logger }
+
+func (g gooseLogger) Printf(format string, v ...any) {
+	g.log.Info(strings.TrimSpace(fmt.Sprintf(format, v...)))
+}
+
+func (g gooseLogger) Fatalf(format string, v ...any) {
+	g.log.Error(strings.TrimSpace(fmt.Sprintf(format, v...)))
+	os.Exit(1)
 }

@@ -21,15 +21,27 @@ type Handler struct {
 	log *slog.Logger
 }
 
+// Guard returns middleware that lets a request through only for the given roles
+// (auth.Verifier.RequireRoles in production). nil = no security, used by the adapter tests.
+type Guard func(roles ...string) func(http.Handler) http.Handler
+
 // New builds the router. Go 1.22+ routing understands methods and {path} variables,
-// so no web framework is needed.
-func New(svc *app.Service, log *slog.Logger) http.Handler {
+// so no web framework is needed. Each route says which roles may use it.
+func New(svc *app.Service, log *slog.Logger, guard Guard) http.Handler {
 	h := &Handler{svc: svc, log: log}
+	if guard == nil {
+		guard = func(...string) func(http.Handler) http.Handler {
+			return func(next http.Handler) http.Handler { return next }
+		}
+	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", h.health)
-	mux.HandleFunc("GET /api/inventory/stores/{storeId}/stock", h.stockLevels)
-	mux.HandleFunc("POST /api/inventory/stores/{storeId}/deliveries", h.receive)
-	mux.HandleFunc("GET /api/inventory/orders/{orderId}/reservation", h.reservation)
+	mux.HandleFunc("GET /healthz", h.health) // public: Docker and Kubernetes call it
+	mux.Handle("GET /api/inventory/stores/{storeId}/stock",
+		guard("ADMIN", "PICKER")(http.HandlerFunc(h.stockLevels)))
+	mux.Handle("POST /api/inventory/stores/{storeId}/deliveries",
+		guard("ADMIN")(http.HandlerFunc(h.receive)))
+	mux.Handle("GET /api/inventory/orders/{orderId}/reservation",
+		guard("ADMIN", "PICKER")(http.HandlerFunc(h.reservation)))
 	return mux
 }
 

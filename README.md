@@ -55,7 +55,7 @@ Full details: [docs/architecture.md](docs/architecture.md) and the decision reco
 | order-service | Kotlin · Ktor | 8085 | Postgres `order_db` | planned |
 | catalog-service | Kotlin · Ktor | 8086 / gRPC 9086 | Postgres `catalog_db` | planned |
 | replenishment-service | Kotlin · Ktor | 8087 | Postgres `replenishment_db` + MongoDB | planned |
-| inventory-service | Go | 8088 / gRPC 9088 | Postgres `inventory_db` + Redis | planned |
+| inventory-service | Go | 8088 / gRPC 9088 | Postgres `inventory_db` | **built** |
 | fulfillment-service | Go | 8089 / gRPC 9089 | Postgres `fulfillment_db` | planned |
 | courier-service | Go | 8090 | Postgres `courier_db` + Redis GEO | planned |
 | frontend | React · Vite · TypeScript | 3000 | — | planned |
@@ -112,7 +112,7 @@ GitHub Actions runs each service's tests only when that service's folder changes
 - [x] Local infrastructure (docker-compose, Keycloak realm, observability)
 - [x] **user-service** (Java): profiles, addresses, staff workplace link
 - [ ] bff-gateway (Java): login, routing, cookie → JWT
-- [ ] **inventory-service** (Go): stock, atomic reservations, expiry lots, shelf locations
+- [x] **inventory-service** (Go): stock, atomic reservations, FEFO lots, ledger, gRPC + REST, outbox → Kafka, timeout job, JWT, metrics
 - [ ] **fulfillment-service** (Go): orders, pick lists in walking order, packing
 - [ ] catalog-service (Kotlin): products, prices, markdowns
 - [ ] replenishment-service (Kotlin): forecasts, reorder points, purchase orders

@@ -19,6 +19,9 @@ type Config struct {
 	ExpiryInterval time.Duration // how often the reservation timeout job runs
 	OutboxInterval time.Duration // how often the outbox relay looks for new events
 	KafkaBrokers   []string
+	AuthEnabled    bool
+	JWKSURL        string // where to download Keycloak's public keys
+	ExpectedIssuer string // the "iss" a valid token must carry
 }
 
 // Load reads the environment. Unknown or invalid values are an error at startup,
@@ -26,8 +29,11 @@ type Config struct {
 func Load() (Config, error) {
 	var err error
 	c := Config{
-		DatabaseURL:  env("DATABASE_URL", "postgres://quickdrop:quickdrop@localhost:5432/inventory_db?sslmode=disable"),
-		KafkaBrokers: strings.Split(env("KAFKA_BROKERS", "localhost:29092"), ","),
+		DatabaseURL:    env("DATABASE_URL", "postgres://quickdrop:quickdrop@localhost:5432/inventory_db?sslmode=disable"),
+		KafkaBrokers:   strings.Split(env("KAFKA_BROKERS", "localhost:29092"), ","),
+		AuthEnabled:    env("AUTH_ENABLED", "true") != "false",
+		JWKSURL:        env("JWKS_URL", "http://localhost:8081/realms/quickdrop/protocol/openid-connect/certs"),
+		ExpectedIssuer: env("EXPECTED_ISSUER", "http://localhost:8081/realms/quickdrop"),
 	}
 	if c.GRPCPort, err = envInt("GRPC_PORT", 9088); err != nil {
 		return c, err

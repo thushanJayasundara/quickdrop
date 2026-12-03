@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/thushanJayasundara/quickdrop/services/inventory-service/internal/app"
+	"github.com/thushanJayasundara/quickdrop/services/inventory-service/internal/telemetry"
 )
 
 // ExpiryJob gives stock back when a reservation was never packed in time.
@@ -45,6 +46,7 @@ func (j *ExpiryJob) RunOnce(ctx context.Context) int {
 		j.log.Warn("expiring reservations failed", "err", err, "expired", n)
 	}
 	if n > 0 {
+		telemetry.ReservationsExpired.Add(float64(n))
 		j.log.Info("expired reservations, stock is back on sale", "count", n)
 	}
 	return n
