@@ -1,0 +1,10 @@
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  # Services expose /actuator/prometheus (Java) or /metrics (Go, Kotlin).
+  # host.docker.internal = a service started on your machine (mvn spring-boot:run, go run).
+  - job_name: user-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["user-service:8082", "host.docker.internal:8082"]

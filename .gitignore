@@ -1,0 +1,28 @@
+# temporary files from syncing
+_to_delete/
+
+# OS / IDE
+.DS_Store
+.idea/
+*.iml
+.vscode/
+
+# Java / Kotlin
+target/
+build/
+.gradle/
+*.class
+
+# Go
+bin/
+*.test
+coverage.out
+
+# Node / React
+node_modules/
+dist/
+
+# Secrets and local overrides
+.env
+.env.*
+!.env.example
