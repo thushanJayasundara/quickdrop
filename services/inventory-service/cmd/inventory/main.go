@@ -28,9 +28,12 @@ import (
 	inventoryv1 "github.com/thushanJayasundara/quickdrop/services/inventory-service/gen/inventory/v1"
 	"github.com/thushanJayasundara/quickdrop/services/inventory-service/internal/adapters/in/grpcserver"
 	"github.com/thushanJayasundara/quickdrop/services/inventory-service/internal/adapters/in/httpapi"
+	"github.com/thushanJayasundara/quickdrop/services/inventory-service/internal/adapters/in/scheduler"
+	"github.com/thushanJayasundara/quickdrop/services/inventory-service/internal/adapters/out/kafka"
 	"github.com/thushanJayasundara/quickdrop/services/inventory-service/internal/adapters/out/postgres"
 	"github.com/thushanJayasundara/quickdrop/services/inventory-service/internal/app"
 	"github.com/thushanJayasundara/quickdrop/services/inventory-service/internal/config"
+	"github.com/thushanJayasundara/quickdrop/services/inventory-service/internal/outbox"
 )
 
 func main() {
@@ -66,6 +69,9 @@ func run(log *slog.Logger) error {
 	}
 	repo := postgres.New(pool)
 
+	publisher := kafka.NewPublisher(cfg.KafkaBrokers, map[string]string{"StockItem": "inventory.stock"})
+	defer func() { _ = publisher.Close() }()
+
 	// --- application core ---
 	svc := app.NewService(repo, time.Now, cfg.ReservationTTL)
 
@@ -82,8 +88,22 @@ func run(log *slog.Logger) error {
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
-	// errgroup: run both servers side by side; if one fails, ctx is cancelled and everything stops.
+	// --- background workers ---
+	relay := outbox.NewRelay(repo, publisher, cfg.OutboxInterval, 100, log)
+	expiry := scheduler.NewExpiryJob(svc, cfg.ExpiryInterval, 100, log)
+
+	// errgroup: run servers and workers side by side; if one fails, ctx is cancelled and everything stops.
 	g, ctx := errgroup.WithContext(ctx)
+
+	g.Go(func() error {
+		log.Info("outbox relay started", "interval", cfg.OutboxInterval.String(), "brokers", cfg.KafkaBrokers)
+		return relay.Run(ctx)
+	})
+
+	g.Go(func() error {
+		log.Info("reservation timeout job started", "interval", cfg.ExpiryInterval.String())
+		return expiry.Run(ctx)
+	})
 
 	g.Go(func() error {
 		lis, err := net.Listen("tcp", fmt.Sprintf(":%d", cfg.GRPCPort))

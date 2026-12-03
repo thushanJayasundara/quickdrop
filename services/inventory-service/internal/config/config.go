@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -15,7 +16,9 @@ type Config struct {
 	GRPCPort       int
 	HTTPPort       int
 	ReservationTTL time.Duration
-	ExpiryInterval time.Duration // how often the timeout job runs (G4)
+	ExpiryInterval time.Duration // how often the reservation timeout job runs
+	OutboxInterval time.Duration // how often the outbox relay looks for new events
+	KafkaBrokers   []string
 }
 
 // Load reads the environment. Unknown or invalid values are an error at startup,
@@ -23,7 +26,8 @@ type Config struct {
 func Load() (Config, error) {
 	var err error
 	c := Config{
-		DatabaseURL: env("DATABASE_URL", "postgres://quickdrop:quickdrop@localhost:5432/inventory_db?sslmode=disable"),
+		DatabaseURL:  env("DATABASE_URL", "postgres://quickdrop:quickdrop@localhost:5432/inventory_db?sslmode=disable"),
+		KafkaBrokers: strings.Split(env("KAFKA_BROKERS", "localhost:29092"), ","),
 	}
 	if c.GRPCPort, err = envInt("GRPC_PORT", 9088); err != nil {
 		return c, err
@@ -35,6 +39,9 @@ func Load() (Config, error) {
 		return c, err
 	}
 	if c.ExpiryInterval, err = envDuration("EXPIRY_INTERVAL", 30*time.Second); err != nil {
+		return c, err
+	}
+	if c.OutboxInterval, err = envDuration("OUTBOX_INTERVAL", time.Second); err != nil {
 		return c, err
 	}
 	return c, nil
