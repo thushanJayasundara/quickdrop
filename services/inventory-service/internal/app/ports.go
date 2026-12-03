@@ -17,6 +17,7 @@ var (
 	ErrNotFound          = errors.New("not found")
 	ErrReservationExists = errors.New("a reservation for this order already exists")
 	ErrConflict          = errors.New("changed by another request, try again")
+	ErrUnknownStore      = errors.New("unknown store")
 )
 
 // StockRepository is everything the use cases need from storage.

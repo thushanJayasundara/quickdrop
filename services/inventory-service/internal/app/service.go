@@ -151,6 +151,11 @@ func (s *Service) Receive(ctx context.Context, cmd ReceiveCommand) error {
 	})
 }
 
+// Reservation returns the reservation of one order, for the dashboard. ErrNotFound if there is none.
+func (s *Service) Reservation(ctx context.Context, orderID uuid.UUID) (*domain.Reservation, error) {
+	return s.repo.FindReservationByOrder(ctx, orderID)
+}
+
 // StockLevels returns current stock for the dashboard and for replenishment.
 func (s *Service) StockLevels(ctx context.Context, storeID uuid.UUID, productIDs []uuid.UUID) ([]domain.StockItem, error) {
 	return s.repo.StockLevels(ctx, storeID, productIDs)

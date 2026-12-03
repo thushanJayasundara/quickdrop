@@ -51,6 +51,9 @@ func (r *Repository) CreateReservation(ctx context.Context, res *domain.Reservat
 		if isUniqueViolation(err) {
 			return app.ErrReservationExists
 		}
+		if isForeignKeyViolation(err) {
+			return app.ErrUnknownStore
+		}
 		if err != nil {
 			return fmt.Errorf("insert reservation: %w", err)
 		}
@@ -217,6 +220,9 @@ func (r *Repository) Receive(ctx context.Context, d app.Delivery) error {
 			   SET on_hand = stock_items.on_hand + EXCLUDED.on_hand,
 			       version = stock_items.version + 1, updated_at = now()`,
 			d.StoreID, d.ProductID, d.Quantity); err != nil {
+			if isForeignKeyViolation(err) {
+				return app.ErrUnknownStore
+			}
 			return fmt.Errorf("add stock: %w", err)
 		}
 		if _, err := tx.Exec(ctx,
@@ -392,7 +398,11 @@ func uuidStrings(ids []uuid.UUID) []string {
 	return s
 }
 
-func isUniqueViolation(err error) bool {
+func isUniqueViolation(err error) bool { return hasCode(err, "23505") }
+
+func isForeignKeyViolation(err error) bool { return hasCode(err, "23503") }
+
+func hasCode(err error, code string) bool {
 	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+	return errors.As(err, &pgErr) && pgErr.Code == code
 }
