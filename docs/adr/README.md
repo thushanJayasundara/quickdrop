@@ -11,3 +11,4 @@ Short notes on the big choices: what we chose, and why.
 | [0005](0005-no-service-registry.md) | No Eureka or Zuul; platform DNS + Spring Cloud Gateway |
 | [0006](0006-polyglot-go-kotlin-java.md) | Go, Kotlin and Java, each where it fits |
 | [0007](0007-monorepo.md) | One monorepo with independent services |
+| [0008](0008-replenishment-postgres-only.md) | replenishment keeps sales history in Postgres: one transaction per event |
