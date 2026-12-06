@@ -25,6 +25,8 @@ import java.util.UUID
 data class PriceView(
     val storeId: UUID,
     val productId: UUID,
+    val sku: String,
+    val name: String, // fulfillment copies it into the order line (snapshot)
     val price: Cents,
     val base: Cents,
     val source: PriceSource,
@@ -91,8 +93,15 @@ class CatalogService(
     }
 
     /** For gRPC GetPrices: products without a price in this store are simply left out. */
-    fun prices(storeId: UUID, productIds: Collection<UUID>): List<PriceView> =
-        productIds.distinct().mapNotNull { prices.find(storeId, it) }.map { view(it) }
+    fun prices(storeId: UUID, productIds: Collection<UUID>): List<PriceView> {
+        if (productIds.size > MAX_BATCH) throw IllegalArgumentException("at most $MAX_BATCH products per call")
+        return productIds.distinct().mapNotNull { prices.find(storeId, it) }.map { view(it) }
+    }
+
+    companion object {
+        /** One order or one shelf screen; bigger batches are a sign of a bug in the caller. */
+        const val MAX_BATCH = 200
+    }
 
     fun history(storeId: UUID, productId: UUID, limit: Int = 50): List<PriceChange> =
         prices.history(storeId, productId, limit.coerceIn(1, 200))
@@ -198,9 +207,13 @@ class CatalogService(
         return update.price
     }
 
-    private fun view(p: StorePrice): PriceView = PriceView(
-        p.storeId, p.productId, p.current.price, p.base, p.current.source, p.current.label, wasPrice(p),
-    )
+    private fun view(p: StorePrice): PriceView {
+        val product = product(p.productId) // a store price always has its product (foreign key)
+        return PriceView(
+            p.storeId, p.productId, product.sku, product.name,
+            p.current.price, p.base, p.current.source, p.current.label, wasPrice(p),
+        )
+    }
 
     /**
      * Only a campaign is announced as a reduction, so only a campaign gets a "was" price. The

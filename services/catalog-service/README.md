@@ -97,8 +97,40 @@ inventory-service                         catalog-service
 | `KAFKA_BROKERS` | `localhost:29092` |
 | `STORE_TIMEZONE` | `Europe/Helsinki` (what "today" means for a best-before date) |
 | `REPRICING_INTERVAL` | `30s` |
+| `HTTP_PORT` / `GRPC_PORT` | `8086` / `9086` |
+| `KEYCLOAK_URL` / `JWKS_URL` / `EXPECTED_ISSUER` | `http://localhost:8081` / `$KEYCLOAK_URL/realms/quickdrop/protocol/openid-connect/certs` / `http://localhost:8081/realms/quickdrop` |
 
 Run locally (infrastructure from `infra/docker-compose.yml` must be up): `./gradlew run`.
+
+## APIs (C4)
+
+Every call needs a Keycloak token (`Authorization: Bearer …`). One verifier is shared by REST and gRPC.
+
+**gRPC `:9086`**, contract in `api/proto/catalog/v1/catalog.proto` (other services copy it):
+
+| Method | Who | Notes |
+|---|---|---|
+| `GetPrices(store_id, product_ids)` | any valid token | price, base price, source, label, name, SKU, optional `was_price_cents`; unknown products left out; max 200 ids |
+
+Health (`grpc.health.v1`) and reflection need no token.
+
+**REST `:8086`** (errors as `application/problem+json`):
+
+| Method and path | Roles |
+|---|---|
+| `POST /api/catalog/products` | ADMIN |
+| `GET /api/catalog/products[?category=]`, `GET /api/catalog/products/{id}` | ADMIN, PICKER, CUSTOMER |
+| `GET /api/catalog/stores/{storeId}/products/{productId}/price` | ADMIN, PICKER, CUSTOMER |
+| `PUT /api/catalog/stores/{storeId}/products/{productId}/price` `{"basePriceCents":249}` | ADMIN |
+| `GET …/price/history[?limit=]` | ADMIN, PICKER |
+| `POST /api/catalog/campaigns` (`percentOff` **or** `fixedPriceCents`, ISO times) | ADMIN |
+| `GET /api/catalog/campaigns/{id}` | ADMIN, PICKER |
+| `GET /api/catalog/markdown-rules` | ADMIN, PICKER |
+| `PUT /api/catalog/markdown-rules/{category}/{days}` `{"discountPercent":30}`, `DELETE …` | ADMIN |
+| `GET /healthz` | public |
+
+Status codes: 400 bad input, 401 no/invalid token, 403 wrong role, 404 not found,
+409 lost race or duplicate SKU, 422 business rule (zero price, > 90 % off, ends before it starts).
 
 ## Build plan
 
@@ -107,8 +139,8 @@ Run locally (infrastructure from `infra/docker-compose.yml` must be up): `./grad
 | C1 | Domain: money, products, campaigns, markdown policy, store price, reference price + unit tests | done |
 | C2 | Use cases, Postgres (JDBC + Flyway), price history, outbox for `PriceChanged`, Testcontainers | done |
 | C3 | Outbox relay to `catalog.prices`; Kafka consumer for `LotNearExpiry` (idempotent, DLQ); repricing scheduler for campaign start/end and markdown expiry; inventory-service starts emitting `LotNearExpiry` | done |
-| C4 | gRPC `GetPrices` server (JWT checked), Ktor REST API for buyers (prices, campaigns, rules) | next |
-| C5 | Metrics, Dockerfile, CI, compose entry, Prometheus job, `requests.http` demo | |
+| C4 | gRPC `GetPrices` server (JWT checked), Ktor REST API for buyers (prices, campaigns, rules) | done |
+| C5 | Metrics, Dockerfile, CI, compose entry, Prometheus job, `requests.http` demo | next |
 
 ## Run the tests
 

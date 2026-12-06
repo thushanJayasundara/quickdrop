@@ -1,0 +1,44 @@
+// The catalog-service contract. Other services (fulfillment) generate their clients from this
+// file. Changes must stay backwards compatible: add new fields with new numbers, never reuse or
+// renumber old ones.
+syntax = "proto3";
+
+package catalog.v1;
+
+option java_package = "com.quickdrop.catalog.grpc.v1";
+option java_multiple_files = true;
+option java_outer_classname = "CatalogProto";
+
+service CatalogService {
+  // Current selling prices of some products in one store, with name and SKU for the order line.
+  // Products the store does not sell are left out of the answer (not an error).
+  // INVALID_ARGUMENT for a bad id or more than 200 products. Needs a valid Keycloak token.
+  rpc GetPrices(GetPricesRequest) returns (GetPricesResponse);
+}
+
+enum PriceSource {
+  PRICE_SOURCE_UNSPECIFIED = 0;
+  PRICE_SOURCE_BASE = 1;     // the regular price
+  PRICE_SOURCE_CAMPAIGN = 2; // a planned sale
+  PRICE_SOURCE_MARKDOWN = 3; // near its best-before date
+}
+
+message GetPricesRequest {
+  string store_id = 1;
+  repeated string product_ids = 2;
+}
+
+message Price {
+  string product_id = 1;
+  string sku = 2;
+  string name = 3;
+  int64 price_cents = 4;      // what the customer pays now
+  int64 base_price_cents = 5; // the regular price
+  PriceSource source = 6;
+  string label = 7;           // e.g. "campaign: Weekend"
+  optional int64 was_price_cents = 8; // EU reference price, only for campaigns
+}
+
+message GetPricesResponse {
+  repeated Price prices = 1;
+}
