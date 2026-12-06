@@ -53,6 +53,11 @@ type Line struct {
 	Ordered   int
 	Picked    int
 	Short     bool // the picker could not find more; the rest of the line is dropped
+
+	// Snapshots from catalog at checkout. They never change afterwards: if milk is cheaper
+	// tomorrow, today's order still shows what this customer agreed to pay.
+	Name           string
+	UnitPriceCents int64 // money is integer cents (golden rule 3)
 }
 
 // Done is true when the picker needs to do nothing more for this line.
@@ -97,12 +102,16 @@ func NewOrder(id, storeID, customerID uuid.UUID, lines []Line, now time.Time) (*
 		if l.Ordered <= 0 {
 			return nil, ErrInvalidQuantity
 		}
+		if l.UnitPriceCents < 0 {
+			return nil, ErrInvalidOrder
+		}
 		if seen[l.ProductID] {
 			return nil, ErrDuplicateProduct
 		}
 		seen[l.ProductID] = true
 		// copy, and start every line unpicked whatever the caller sent
-		clean = append(clean, Line{ProductID: l.ProductID, Location: strings.TrimSpace(l.Location), Ordered: l.Ordered})
+		clean = append(clean, Line{ProductID: l.ProductID, Location: strings.TrimSpace(l.Location), Ordered: l.Ordered,
+			Name: strings.TrimSpace(l.Name), UnitPriceCents: l.UnitPriceCents})
 	}
 	return &Order{
 		ID:         id,
@@ -113,6 +122,25 @@ func NewOrder(id, storeID, customerID uuid.UUID, lines []Line, now time.Time) (*
 		CreatedAt:  now,
 		UpdatedAt:  now,
 	}, nil
+}
+
+// SubtotalCents is what the ordered items cost at checkout.
+func (o *Order) SubtotalCents() int64 {
+	var sum int64
+	for _, l := range o.Lines {
+		sum += int64(l.Ordered) * l.UnitPriceCents
+	}
+	return sum
+}
+
+// ChargedCents is what the customer pays for what is in the bag: short-picked items
+// are not charged. Equals SubtotalCents when everything was found.
+func (o *Order) ChargedCents() int64 {
+	var sum int64
+	for _, l := range o.Lines {
+		sum += int64(l.Picked) * l.UnitPriceCents
+	}
+	return sum
 }
 
 // StartPicking assigns the order to a picker.

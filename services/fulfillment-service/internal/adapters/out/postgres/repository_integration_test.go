@@ -19,6 +19,7 @@ import (
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/wait"
 
+	"github.com/thushanJayasundara/quickdrop/services/fulfillment-service/internal/adapters/out/memory"
 	"github.com/thushanJayasundara/quickdrop/services/fulfillment-service/internal/adapters/out/postgres"
 	"github.com/thushanJayasundara/quickdrop/services/fulfillment-service/internal/app"
 	"github.com/thushanJayasundara/quickdrop/services/fulfillment-service/internal/domain"
@@ -91,7 +92,10 @@ func newWorld(t *testing.T) *world {
 	if err := repo.SetLocation(ctx, w.store, bread, "B-05-2"); err != nil {
 		t.Fatal(err)
 	}
-	w.svc = app.NewService(repo, fakeStock{}, func() time.Time { return time.Now().UTC().Truncate(time.Microsecond) }, nil)
+	catalog := memory.NewCatalog()
+	catalog.SetPrice(milk, "Milk 1 l", 249)
+	catalog.SetPrice(bread, "Rye bread", 300)
+	w.svc = app.NewService(repo, fakeStock{}, catalog, func() time.Time { return time.Now().UTC().Truncate(time.Microsecond) }, nil)
 	return w
 }
 
@@ -271,5 +275,25 @@ func TestQueueOldestFirst(t *testing.T) {
 	}
 	if len(q) != 2 || q[0].ID != first.ID || q[1].ID != second.ID {
 		t.Fatalf("queue = %v", q)
+	}
+}
+
+func TestLinePricesAreStoredWithTheOrder(t *testing.T) {
+	w := newWorld(t)
+	o := w.place(t)
+
+	loaded, err := repo.Get(context.Background(), o.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byProduct := map[uuid.UUID]domain.Line{}
+	for _, l := range loaded.Lines {
+		byProduct[l.ProductID] = l
+	}
+	if l := byProduct[milk]; l.Name != "Milk 1 l" || l.UnitPriceCents != 249 {
+		t.Fatalf("milk line = %+v", l)
+	}
+	if loaded.SubtotalCents() != 3*249+300 {
+		t.Fatalf("subtotal = %d", loaded.SubtotalCents())
 	}
 }

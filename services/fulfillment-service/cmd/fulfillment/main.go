@@ -23,6 +23,7 @@ import (
 
 	"github.com/thushanJayasundara/quickdrop/services/fulfillment-service/internal/adapters/in/auth"
 	"github.com/thushanJayasundara/quickdrop/services/fulfillment-service/internal/adapters/in/httpapi"
+	"github.com/thushanJayasundara/quickdrop/services/fulfillment-service/internal/adapters/out/catalogclient"
 	"github.com/thushanJayasundara/quickdrop/services/fulfillment-service/internal/adapters/out/inventoryclient"
 	"github.com/thushanJayasundara/quickdrop/services/fulfillment-service/internal/adapters/out/kafka"
 	"github.com/thushanJayasundara/quickdrop/services/fulfillment-service/internal/adapters/out/postgres"
@@ -75,11 +76,18 @@ func run(log *slog.Logger) error {
 	}
 	defer func() { _ = stock.Close() }()
 
+	// Prices for the order lines at checkout; lazy connection too.
+	catalog, err := catalogclient.Dial(cfg.CatalogAddr, catalogclient.Config{Timeout: cfg.CatalogTimeout})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = catalog.Close() }()
+
 	publisher := kafka.NewPublisher(cfg.KafkaBrokers, map[string]string{app.AggregateOrder: "fulfillment.orders"})
 	defer func() { _ = publisher.Close() }()
 
 	// --- application core ---
-	svc := app.NewService(repo, stock, time.Now, log)
+	svc := app.NewService(repo, stock, catalog, time.Now, log)
 
 	// --- security ---
 	var guard httpapi.Guard

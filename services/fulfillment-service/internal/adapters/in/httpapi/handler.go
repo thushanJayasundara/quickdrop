@@ -82,25 +82,29 @@ type placeOrderRequest struct {
 }
 
 type lineResponse struct {
-	ProductID string `json:"productId"`
-	Location  string `json:"location"`
-	Ordered   int    `json:"ordered"`
-	Picked    int    `json:"picked"`
-	Short     bool   `json:"short"`
+	ProductID      string `json:"productId"`
+	Location       string `json:"location"`
+	Ordered        int    `json:"ordered"`
+	Picked         int    `json:"picked"`
+	Short          bool   `json:"short"`
+	Name           string `json:"name"`
+	UnitPriceCents int64  `json:"unitPriceCents"`
 }
 
 type orderResponse struct {
-	ID           string         `json:"id"`
-	StoreID      string         `json:"storeId"`
-	CustomerID   string         `json:"customerId"`
-	Status       string         `json:"status"`
-	PickerID     string         `json:"pickerId,omitempty"`
-	CourierID    string         `json:"courierId,omitempty"`
-	CancelReason string         `json:"cancelReason,omitempty"`
-	Version      int            `json:"version"`
-	CreatedAt    time.Time      `json:"createdAt"`
-	UpdatedAt    time.Time      `json:"updatedAt"`
-	Lines        []lineResponse `json:"lines"`
+	ID            string         `json:"id"`
+	StoreID       string         `json:"storeId"`
+	CustomerID    string         `json:"customerId"`
+	Status        string         `json:"status"`
+	PickerID      string         `json:"pickerId,omitempty"`
+	CourierID     string         `json:"courierId,omitempty"`
+	CancelReason  string         `json:"cancelReason,omitempty"`
+	Version       int            `json:"version"`
+	CreatedAt     time.Time      `json:"createdAt"`
+	UpdatedAt     time.Time      `json:"updatedAt"`
+	Lines         []lineResponse `json:"lines"`
+	SubtotalCents int64          `json:"subtotalCents"` // ordered items at checkout prices
+	ChargedCents  int64          `json:"chargedCents"`  // only what was really picked
 }
 
 type pickTaskResponse struct {
@@ -360,7 +364,7 @@ func (h *Handler) fail(w http.ResponseWriter, err error) {
 	case errors.Is(err, domain.ErrInvalidOrder), errors.Is(err, domain.ErrInvalidQuantity),
 		errors.Is(err, domain.ErrDuplicateProduct), errors.Is(err, domain.ErrUnknownProduct),
 		errors.Is(err, domain.ErrMissingCancelCause), errors.Is(err, domain.ErrMissingCourier),
-		errors.Is(err, domain.ErrMissingPicker):
+		errors.Is(err, domain.ErrMissingPicker), errors.Is(err, app.ErrNotSold):
 		problem(w, http.StatusUnprocessableEntity, "Business rule violated", err.Error())
 
 	// someone else is picking this order
@@ -382,6 +386,10 @@ func (h *Handler) fail(w http.ResponseWriter, err error) {
 	case errors.Is(err, app.ErrStockUnavailable):
 		w.Header().Set("Retry-After", "2")
 		problem(w, http.StatusServiceUnavailable, "Service Unavailable", "inventory is not available, try again")
+
+	case errors.Is(err, app.ErrPricesUnavailable):
+		w.Header().Set("Retry-After", "2")
+		problem(w, http.StatusServiceUnavailable, "Service Unavailable", "catalog is not available, try again")
 
 	default:
 		h.log.Error("internal error", "err", err)
@@ -430,9 +438,11 @@ func toResponse(o *domain.Order) orderResponse {
 		ID: o.ID.String(), StoreID: o.StoreID.String(), CustomerID: o.CustomerID.String(),
 		Status: string(o.Status), PickerID: o.PickerID, CourierID: o.CourierID, CancelReason: o.CancelReason,
 		Version: o.Version, CreatedAt: o.CreatedAt, UpdatedAt: o.UpdatedAt, Lines: []lineResponse{},
+		SubtotalCents: o.SubtotalCents(), ChargedCents: o.ChargedCents(),
 	}
 	for _, l := range o.Lines {
-		out.Lines = append(out.Lines, lineResponse{l.ProductID.String(), l.Location, l.Ordered, l.Picked, l.Short})
+		out.Lines = append(out.Lines, lineResponse{l.ProductID.String(), l.Location, l.Ordered, l.Picked, l.Short,
+			l.Name, l.UnitPriceCents})
 	}
 	return out
 }

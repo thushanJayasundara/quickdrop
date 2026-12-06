@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -56,10 +57,11 @@ func (f *fakeStock) Release(_ context.Context, orderID uuid.UUID) error {
 }
 
 type world struct {
-	svc   *app.Service
-	repo  *memory.Repository
-	stock *fakeStock
-	store uuid.UUID
+	svc     *app.Service
+	repo    *memory.Repository
+	stock   *fakeStock
+	catalog *memory.Catalog
+	store   uuid.UUID
 }
 
 var (
@@ -68,11 +70,13 @@ var (
 )
 
 func newWorld() *world {
-	w := &world{repo: memory.New(), stock: newFakeStock(), store: uuid.New()}
+	w := &world{repo: memory.New(), stock: newFakeStock(), catalog: memory.NewCatalog(), store: uuid.New()}
 	w.repo.SetLocation(w.store, milk, "A-02-1")
 	w.repo.SetLocation(w.store, bread, "B-05-2")
+	w.catalog.SetPrice(milk, "Milk 1 l", 249)
+	w.catalog.SetPrice(bread, "Rye bread", 300)
 	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
-	w.svc = app.NewService(w.repo, w.stock, func() time.Time { return now }, nil)
+	w.svc = app.NewService(w.repo, w.stock, w.catalog, func() time.Time { return now }, nil)
 	return w
 }
 
@@ -266,5 +270,71 @@ func TestQueueIsOldestFirstAndOnlyOpenOrders(t *testing.T) {
 	q, err := w.svc.Queue(ctx, w.store, 0)
 	if err != nil || len(q) != 1 || q[0].ID != a.ID {
 		t.Fatalf("queue = %v, err = %v", q, err)
+	}
+}
+
+func TestPlaceOrderCopiesNameAndPriceFromCatalog(t *testing.T) {
+	w := newWorld()
+	o := w.place(t) // 3 milk at 2.49 + 1 bread at 3.00
+
+	if o.Lines[0].Name != "Milk 1 l" || o.Lines[0].UnitPriceCents != 249 {
+		t.Fatalf("milk line = %+v", o.Lines[0])
+	}
+	if o.SubtotalCents() != 3*249+300 {
+		t.Fatalf("subtotal = %d", o.SubtotalCents())
+	}
+	// A later price change does not touch the placed order: it is a snapshot.
+	w.catalog.SetPrice(milk, "Milk 1 l", 99)
+	again, _ := w.svc.Order(context.Background(), o.ID)
+	if again.Lines[0].UnitPriceCents != 249 {
+		t.Fatalf("snapshot changed: %+v", again.Lines[0])
+	}
+	if !strings.Contains(string(w.repo.Events[0].Payload), `"unitPriceCents":249`) {
+		t.Fatalf("OrderPlaced has no prices: %s", w.repo.Events[0].Payload)
+	}
+}
+
+func TestProductNotSoldStopsTheCheckoutBeforeInventory(t *testing.T) {
+	w := newWorld()
+	_, err := w.svc.PlaceOrder(context.Background(), app.PlaceOrderCommand{
+		OrderID: uuid.New(), StoreID: w.store, CustomerID: uuid.New(),
+		Lines: []app.StockLine{{ProductID: milk, Quantity: 1}, {ProductID: uuid.New(), Quantity: 1}},
+	})
+	if !errors.Is(err, app.ErrNotSold) {
+		t.Fatalf("err = %v, want ErrNotSold", err)
+	}
+	if len(w.stock.reserved) != 0 || len(w.repo.Events) != 0 {
+		t.Fatal("nothing may be reserved or saved")
+	}
+}
+
+func TestCatalogDownStopsTheCheckoutBeforeInventory(t *testing.T) {
+	w := newWorld()
+	w.catalog.Fail(app.ErrPricesUnavailable)
+	_, err := w.svc.PlaceOrder(context.Background(), app.PlaceOrderCommand{
+		OrderID: uuid.New(), StoreID: w.store, CustomerID: uuid.New(),
+		Lines: []app.StockLine{{ProductID: milk, Quantity: 1}},
+	})
+	if !errors.Is(err, app.ErrPricesUnavailable) {
+		t.Fatalf("err = %v", err)
+	}
+	if len(w.stock.reserved) != 0 {
+		t.Fatal("no stock may be locked while catalog is down")
+	}
+}
+
+func TestRetriedCheckoutDoesNotAskCatalogAgain(t *testing.T) {
+	w := newWorld()
+	cmd := app.PlaceOrderCommand{OrderID: uuid.New(), StoreID: w.store, CustomerID: uuid.New(),
+		Lines: []app.StockLine{{ProductID: milk, Quantity: 1}}}
+	if _, err := w.svc.PlaceOrder(context.Background(), cmd); err != nil {
+		t.Fatal(err)
+	}
+	w.catalog.Fail(app.ErrPricesUnavailable) // even if catalog is down now ...
+	if _, err := w.svc.PlaceOrder(context.Background(), cmd); err != nil {
+		t.Fatalf("a retry returns the saved order: %v", err) // ... the retry still works
+	}
+	if w.catalog.Calls() != 1 {
+		t.Fatalf("catalog calls = %d, want 1", w.catalog.Calls())
 	}
 }

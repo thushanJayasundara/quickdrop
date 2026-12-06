@@ -55,9 +55,9 @@ func (r *Repository) Create(ctx context.Context, o *domain.Order, events []outbo
 		}
 		for _, l := range o.Lines {
 			if _, err := tx.Exec(ctx,
-				`INSERT INTO order_lines (order_id, product_id, location, ordered, picked, short)
-				 VALUES ($1, $2, $3, $4, $5, $6)`,
-				o.ID, l.ProductID, l.Location, l.Ordered, l.Picked, l.Short); err != nil {
+				`INSERT INTO order_lines (order_id, product_id, location, ordered, picked, short, name_snapshot, unit_price_cents)
+				 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+				o.ID, l.ProductID, l.Location, l.Ordered, l.Picked, l.Short, l.Name, l.UnitPriceCents); err != nil {
 				return fmt.Errorf("insert line: %w", err)
 			}
 		}
@@ -189,7 +189,7 @@ func (r *Repository) query(ctx context.Context, tail string, args ...any) ([]*do
 	}
 
 	lineRows, err := r.pool.Query(ctx,
-		`SELECT order_id, product_id, location, ordered, picked, short
+		`SELECT order_id, product_id, location, ordered, picked, short, name_snapshot, unit_price_cents
 		   FROM order_lines WHERE order_id = ANY($1::uuid[]) ORDER BY order_id, product_id`, uuidStrings(ids))
 	if err != nil {
 		return nil, fmt.Errorf("query lines: %w", err)
@@ -198,7 +198,8 @@ func (r *Repository) query(ctx context.Context, tail string, args ...any) ([]*do
 	for lineRows.Next() {
 		var orderID uuid.UUID
 		var l domain.Line
-		if err := lineRows.Scan(&orderID, &l.ProductID, &l.Location, &l.Ordered, &l.Picked, &l.Short); err != nil {
+		if err := lineRows.Scan(&orderID, &l.ProductID, &l.Location, &l.Ordered, &l.Picked, &l.Short,
+			&l.Name, &l.UnitPriceCents); err != nil {
 			return nil, err
 		}
 		byID[orderID].Lines = append(byID[orderID].Lines, l)

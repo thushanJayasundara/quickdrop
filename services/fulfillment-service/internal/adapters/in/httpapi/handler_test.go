@@ -67,9 +67,10 @@ var (
 )
 
 type api struct {
-	t     *testing.T
-	h     http.Handler
-	stock *fakeStock
+	t       *testing.T
+	h       http.Handler
+	stock   *fakeStock
+	catalog *memory.Catalog
 }
 
 func newAPI(t *testing.T) *api {
@@ -77,8 +78,11 @@ func newAPI(t *testing.T) *api {
 	repo.SetLocation(store, milk, "A-02-1")
 	repo.SetLocation(store, bread, "B-05-2")
 	stock := &fakeStock{}
-	svc := app.NewService(repo, stock, time.Now, nil)
-	return &api{t: t, h: httpapi.New(svc, nil, testGuard), stock: stock}
+	catalog := memory.NewCatalog()
+	catalog.SetPrice(milk, "Milk 1 l", 249)
+	catalog.SetPrice(bread, "Rye bread", 300)
+	svc := app.NewService(repo, stock, catalog, time.Now, nil)
+	return &api{t: t, h: httpapi.New(svc, nil, testGuard), stock: stock, catalog: catalog}
 }
 
 func (a *api) do(c caller, method, path string, body any) (int, map[string]any, http.Header) {
@@ -264,5 +268,31 @@ func TestUnknownOrderIs404(t *testing.T) {
 	a := newAPI(t)
 	if code, _, _ := a.do(picker1, "POST", orderPath(uuid.NewString(), "pack"), nil); code != http.StatusNotFound {
 		t.Fatalf("status = %d", code)
+	}
+}
+
+func TestCheckoutShowsPricesAndRefusesUnsoldProducts(t *testing.T) {
+	a := newAPI(t)
+	code, out, _ := a.do(customerAlice, "GET", orderPath(a.place(customerAlice), ""), nil)
+	if code != http.StatusOK || out["subtotalCents"] != float64(3*249+300) {
+		t.Fatalf("%d %v", code, out)
+	}
+	line := out["lines"].([]any)[0].(map[string]any)
+	if line["name"] == "" || line["unitPriceCents"] == float64(0) {
+		t.Fatalf("line without name or price: %v", line)
+	}
+
+	unknown := map[string]any{"storeId": store.String(),
+		"lines": []map[string]any{{"productId": uuid.New().String(), "quantity": 1}}}
+	if code, out, _ := a.do(customerAlice, "POST", "/api/fulfillment/orders", unknown); code != http.StatusUnprocessableEntity {
+		t.Fatalf("not sold: %d %v", code, out)
+	}
+
+	a.catalog.Fail(app.ErrPricesUnavailable)
+	milkOnly := map[string]any{"storeId": store.String(),
+		"lines": []map[string]any{{"productId": milk.String(), "quantity": 1}}}
+	code, out, hdr := a.do(customerAlice, "POST", "/api/fulfillment/orders", milkOnly)
+	if code != http.StatusServiceUnavailable || hdr.Get("Retry-After") == "" {
+		t.Fatalf("catalog down: %d %v", code, out)
 	}
 }

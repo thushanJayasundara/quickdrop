@@ -223,3 +223,34 @@ func TestPackOnlyAfterPicking(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestPricesAreSnapshotsAndShortPicksAreNotCharged(t *testing.T) {
+	o, err := NewOrder(uuid.New(), uuid.New(), uuid.New(), []Line{
+		{ProductID: milk, Ordered: 3, Name: " Milk 1 l ", UnitPriceCents: 249},
+		{ProductID: bread, Ordered: 1, Name: "Rye bread", UnitPriceCents: 300},
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.Lines[0].Name != "Milk 1 l" || o.Lines[0].UnitPriceCents != 249 {
+		t.Fatalf("snapshot not kept: %+v", o.Lines[0])
+	}
+	if got := o.SubtotalCents(); got != 3*249+300 {
+		t.Fatalf("subtotal = %d", got)
+	}
+	if got := o.ChargedCents(); got != 0 {
+		t.Fatalf("nothing picked yet, charged = %d", got)
+	}
+
+	_ = o.StartPicking(picker, now)
+	_ = o.Pick(picker, milk, 2, now)
+	_ = o.MarkShort(picker, milk, now) // the third milk was not found
+	_ = o.Pick(picker, bread, 1, now)
+	if got := o.ChargedCents(); got != 2*249+300 {
+		t.Fatalf("charged = %d, want only what is in the bag", got)
+	}
+
+	if _, err := NewOrder(uuid.New(), uuid.New(), uuid.New(), []Line{{ProductID: milk, Ordered: 1, UnitPriceCents: -1}}, now); !errors.Is(err, ErrInvalidOrder) {
+		t.Fatalf("negative price: err = %v", err)
+	}
+}

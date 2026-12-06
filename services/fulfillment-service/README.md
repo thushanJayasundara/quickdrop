@@ -35,6 +35,21 @@ internal/telemetry               Prometheus metrics
 api/proto/inventory/v1           COPY of inventory's contract (make proto / make proto-check)
 ```
 
+## Prices at checkout (catalog GetPrices)
+
+```
+checkout ──▶ catalog GetPrices (name + price per line) ──▶ inventory ReserveStock ──▶ order saved
+```
+
+- Catalog is asked **first** because it only reads: a product the store does not sell (422) or
+  catalog being down (503, `Retry-After`) stops the checkout before any stock is locked.
+- Name and unit price are **copied into the order line** (snapshot, migration 00003). A later
+  price change never touches a placed order.
+- `subtotalCents` = ordered × price; `chargedCents` = picked × price, so short-picked items are not charged.
+- A retried checkout (same order id) returns the saved order without asking catalog again.
+- `internal/adapters/out/catalogclient`: deadline per attempt, retries with backoff, token forwarded
+  (same shape as `inventoryclient`). The contract is a copy of catalog's `.proto` (`make proto`, `make proto-check`).
+
 ## REST API (port 8089)
 
 | Method and path | Roles |
@@ -76,6 +91,7 @@ make proto-check  # the inventory.proto copy still matches the original
 | `DATABASE_URL` | `postgres://quickdrop:quickdrop@localhost:5432/fulfillment_db?sslmode=disable` |
 | `HTTP_PORT` | `8089` |
 | `INVENTORY_GRPC_ADDR` | `localhost:9088` |
+| `CATALOG_GRPC_ADDR` / `CATALOG_TIMEOUT` | `localhost:9086` / `1s` |
 | `INVENTORY_TIMEOUT` / `INVENTORY_ATTEMPTS` | `2s` / `3` |
 | `KAFKA_BROKERS` / `OUTBOX_INTERVAL` | `localhost:29092` / `1s` |
 | `AUTH_ENABLED` | `true` |

@@ -191,9 +191,12 @@ services:
         condition: service_started
       inventory-service:
         condition: service_started
+      catalog-service:
+        condition: service_started
     environment:
       DATABASE_URL: postgres://quickdrop:quickdrop@postgres:5432/fulfillment_db?sslmode=disable
       INVENTORY_GRPC_ADDR: inventory-service:9088
+      CATALOG_GRPC_ADDR: catalog-service:9086    # prices at checkout
       KAFKA_BROKERS: kafka:9092
       JWKS_URL: http://keycloak:8080/realms/quickdrop/protocol/openid-connect/certs
       EXPECTED_ISSUER: http://localhost:8081/realms/quickdrop

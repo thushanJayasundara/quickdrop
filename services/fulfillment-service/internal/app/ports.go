@@ -26,6 +26,11 @@ var (
 	// ErrReservationLost: the reservation expired or was released before packing
 	// (for example the order sat too long in the queue). The order cannot be packed.
 	ErrReservationLost = errors.New("stock reservation expired or was released")
+
+	// ErrNotSold: catalog has no price for a product in this store. The cart must change.
+	ErrNotSold = errors.New("product is not sold in this store")
+	// ErrPricesUnavailable: catalog did not answer (down, timeout). Safe to retry later.
+	ErrPricesUnavailable = errors.New("catalog is not available, try again")
 )
 
 // OrderRepository is everything the use cases need from storage.
@@ -63,4 +68,18 @@ type Stock interface {
 	Commit(ctx context.Context, orderID uuid.UUID, picked []StockLine) error
 	// Release puts the whole reservation back on sale (order cancelled).
 	Release(ctx context.Context, orderID uuid.UUID) error
+}
+
+// Price is what catalog says one product costs right now in one store.
+type Price struct {
+	ProductID      uuid.UUID
+	Name           string
+	UnitPriceCents int64
+}
+
+// Catalog is catalog-service as fulfillment sees it. The gRPC client implements it.
+type Catalog interface {
+	// Prices returns the current price of each product in the store. Products the store does
+	// not sell are simply missing from the map. ErrPricesUnavailable if catalog cannot answer.
+	Prices(ctx context.Context, storeID uuid.UUID, productIDs []uuid.UUID) (map[uuid.UUID]Price, error)
 }

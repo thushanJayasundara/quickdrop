@@ -15,18 +15,19 @@ import (
 
 // Service implements the fulfillment use cases. Plain Go: no framework, no SQL, no gRPC.
 type Service struct {
-	repo  OrderRepository
-	stock Stock
-	now   func() time.Time
-	log   *slog.Logger
+	repo    OrderRepository
+	stock   Stock
+	catalog Catalog
+	now     func() time.Time
+	log     *slog.Logger
 }
 
 // NewService wires the use cases. now is injected so tests can control time.
-func NewService(repo OrderRepository, stock Stock, now func() time.Time, log *slog.Logger) *Service {
+func NewService(repo OrderRepository, stock Stock, catalog Catalog, now func() time.Time, log *slog.Logger) *Service {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Service{repo: repo, stock: stock, now: now, log: log}
+	return &Service{repo: repo, stock: stock, catalog: catalog, now: now, log: log}
 }
 
 // PlaceOrderCommand is a customer's checkout for one dark store.
@@ -37,7 +38,11 @@ type PlaceOrderCommand struct {
 	Lines      []StockLine
 }
 
-// PlaceOrder reserves the stock in inventory, then saves the order with an OrderPlaced event.
+// PlaceOrder prices the cart with catalog, reserves the stock in inventory, then saves the order
+// with an OrderPlaced event. Name and price of every line are copied into the order (snapshot).
+//
+// Order of the calls: catalog first, because it only READS. A product the store does not sell,
+// or catalog being down, stops the checkout before any stock is locked in inventory.
 //
 // Idempotent: a retry with the same OrderID returns the existing order and reserves nothing twice.
 // If saving fails after the reservation worked, the reservation is released again (compensation),
@@ -58,9 +63,20 @@ func (s *Service) PlaceOrder(ctx context.Context, cmd PlaceOrderCommand) (*domai
 	if err != nil {
 		return nil, fmt.Errorf("shelf locations: %w", err)
 	}
+	prices, err := s.catalog.Prices(ctx, cmd.StoreID, ids)
+	if err != nil {
+		return nil, err
+	}
 	lines := make([]domain.Line, 0, len(cmd.Lines))
 	for _, l := range cmd.Lines {
-		lines = append(lines, domain.Line{ProductID: l.ProductID, Ordered: l.Quantity, Location: locations[l.ProductID]})
+		price, ok := prices[l.ProductID]
+		if !ok {
+			return nil, fmt.Errorf("%w: %s", ErrNotSold, l.ProductID)
+		}
+		lines = append(lines, domain.Line{
+			ProductID: l.ProductID, Ordered: l.Quantity, Location: locations[l.ProductID],
+			Name: price.Name, UnitPriceCents: price.UnitPriceCents,
+		})
 	}
 
 	// Validate before calling another service: a bad cart never reaches inventory.

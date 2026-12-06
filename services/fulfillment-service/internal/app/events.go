@@ -34,6 +34,9 @@ type orderPayload struct {
 	PickerID     string        `json:"pickerId,omitempty"`
 	CourierID    string        `json:"courierId,omitempty"`
 	CancelReason string        `json:"cancelReason,omitempty"`
+	// What the ordered items cost, and what is charged for what was really picked (cents).
+	SubtotalCents int64 `json:"subtotalCents"`
+	ChargedCents  int64 `json:"chargedCents"`
 }
 
 type linePayload struct {
@@ -41,15 +44,20 @@ type linePayload struct {
 	Ordered   int       `json:"ordered"`
 	Picked    int       `json:"picked"`
 	Short     bool      `json:"short,omitempty"`
+	// Snapshots from catalog at checkout.
+	Name           string `json:"name,omitempty"`
+	UnitPriceCents int64  `json:"unitPriceCents"`
 }
 
 func orderEvent(eventType string, o *domain.Order, at time.Time) outbox.Event {
 	p := orderPayload{
 		OrderID: o.ID, StoreID: o.StoreID, CustomerID: o.CustomerID, Status: o.Status,
 		PickerID: o.PickerID, CourierID: o.CourierID, CancelReason: o.CancelReason,
+		SubtotalCents: o.SubtotalCents(), ChargedCents: o.ChargedCents(),
 	}
 	for _, l := range o.Lines {
-		p.Lines = append(p.Lines, linePayload{ProductID: l.ProductID, Ordered: l.Ordered, Picked: l.Picked, Short: l.Short})
+		p.Lines = append(p.Lines, linePayload{ProductID: l.ProductID, Ordered: l.Ordered, Picked: l.Picked, Short: l.Short,
+			Name: l.Name, UnitPriceCents: l.UnitPriceCents})
 	}
 	body, _ := json.Marshal(p) // plain structs: cannot fail
 	return outbox.Event{
