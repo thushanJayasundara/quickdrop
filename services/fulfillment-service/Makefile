@@ -31,6 +31,10 @@ test:
 it:
 	go test -race -tags=integration ./...
 
+## run: start the service against the local docker-compose Postgres and inventory on :9088
+run:
+	go run ./cmd/fulfillment
+
 ## lint: formatting and vet
 lint:
 	gofmt -l . && go vet ./...

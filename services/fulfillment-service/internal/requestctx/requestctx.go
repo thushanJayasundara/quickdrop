@@ -1,11 +1,46 @@
-// Package requestctx carries request-scoped values (the caller's bearer token) through
-// context.Context, from the inbound adapters (REST, F4) to the outbound ones (gRPC client).
-// It sits outside both so neither adapter depends on the other.
+// Package requestctx carries request-scoped values through context.Context: who the caller is
+// and their bearer token. The auth middleware (inbound) puts them in; the REST handlers and the
+// gRPC client to inventory (outbound) read them. It has no dependencies, so every adapter can
+// use it without depending on another adapter.
 package requestctx
 
-import "context"
+import (
+	"context"
+	"slices"
+)
 
+// Principal is the caller, taken from a verified token.
+type Principal struct {
+	Subject string   // Keycloak user id ("sub")
+	Roles   []string // realm roles, e.g. CUSTOMER, PICKER, COURIER, ADMIN
+}
+
+// HasAny reports whether the caller has at least one of the roles. No roles given = any caller.
+func (p Principal) HasAny(roles ...string) bool {
+	if len(roles) == 0 {
+		return true
+	}
+	for _, r := range roles {
+		if slices.Contains(p.Roles, r) {
+			return true
+		}
+	}
+	return false
+}
+
+type principalKey struct{}
 type tokenKey struct{}
+
+// WithPrincipal stores the caller in the context.
+func WithPrincipal(ctx context.Context, p Principal) context.Context {
+	return context.WithValue(ctx, principalKey{}, p)
+}
+
+// PrincipalFrom returns the caller stored by the auth middleware.
+func PrincipalFrom(ctx context.Context) (Principal, bool) {
+	p, ok := ctx.Value(principalKey{}).(Principal)
+	return p, ok
+}
 
 // WithBearerToken returns a context that carries the caller's JWT.
 func WithBearerToken(ctx context.Context, token string) context.Context {

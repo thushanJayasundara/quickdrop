@@ -1,0 +1,146 @@
+### fulfillment-service: one grocery order end to end (click the green ▶ next to each request, top to bottom).
+### Needs: docker compose infra up, inventory-service on :8088/:9088, fulfillment-service on :8089.
+### Demo store Vantaa-1 = 11111111-1111-1111-1111-111111111111
+### Milk  = 22222222-2222-2222-2222-222222222222 (shelf A-02-1)
+### Bread = 33333333-3333-3333-3333-333333333333 (shelf B-05-2)
+
+### 1. Log in as admin, picker and customer. Tokens are saved for the requests below (valid 5 minutes).
+POST http://localhost:8081/realms/quickdrop/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=password&client_id=quickdrop-dev-cli&username=admin@quickdrop.dev&password=password
+
+> {% client.global.set("adminToken", response.body.access_token); %}
+
+###
+POST http://localhost:8081/realms/quickdrop/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=password&client_id=quickdrop-dev-cli&username=picker@quickdrop.dev&password=password
+
+> {% client.global.set("pickerToken", response.body.access_token); %}
+
+###
+POST http://localhost:8081/realms/quickdrop/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=password&client_id=quickdrop-dev-cli&username=customer@quickdrop.dev&password=password
+
+> {% client.global.set("customerToken", response.body.access_token); %}
+
+### 2. Admin puts milk and bread on the shelf in inventory
+POST http://localhost:8088/api/inventory/stores/11111111-1111-1111-1111-111111111111/deliveries
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "productId": "22222222-2222-2222-2222-222222222222", "quantity": 10, "expiresOn": "2026-12-20" }
+
+###
+POST http://localhost:8088/api/inventory/stores/11111111-1111-1111-1111-111111111111/deliveries
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "productId": "33333333-3333-3333-3333-333333333333", "quantity": 5, "expiresOn": "2026-12-10" }
+
+### 3. Customer places an order: fulfillment calls inventory ReserveStock over gRPC
+POST http://localhost:8089/api/fulfillment/orders
+Authorization: Bearer {{customerToken}}
+Content-Type: application/json
+
+{
+  "storeId": "11111111-1111-1111-1111-111111111111",
+  "lines": [
+    { "productId": "22222222-2222-2222-2222-222222222222", "quantity": 3 },
+    { "productId": "33333333-3333-3333-3333-333333333333", "quantity": 1 }
+  ]
+}
+
+> {% client.global.set("orderId", response.body.id); %}
+
+### 4. Inventory now shows 3 milk reserved
+GET http://localhost:8088/api/inventory/stores/11111111-1111-1111-1111-111111111111/stock?productId=22222222-2222-2222-2222-222222222222
+Authorization: Bearer {{adminToken}}
+
+### 5. Picker screen: queue of the store
+GET http://localhost:8089/api/fulfillment/stores/11111111-1111-1111-1111-111111111111/queue
+Authorization: Bearer {{pickerToken}}
+
+### 6. Picker takes the order
+POST http://localhost:8089/api/fulfillment/orders/{{orderId}}/start-picking
+Authorization: Bearer {{pickerToken}}
+
+### 7. Pick list in walking order (aisle A before aisle B)
+GET http://localhost:8089/api/fulfillment/orders/{{orderId}}/pick-list
+Authorization: Bearer {{pickerToken}}
+
+### 8. Only 2 milk on the shelf: pick 2, then mark the line short
+POST http://localhost:8089/api/fulfillment/orders/{{orderId}}/picks
+Authorization: Bearer {{pickerToken}}
+Content-Type: application/json
+
+{ "productId": "22222222-2222-2222-2222-222222222222", "quantity": 2 }
+
+###
+POST http://localhost:8089/api/fulfillment/orders/{{orderId}}/shorts
+Authorization: Bearer {{pickerToken}}
+Content-Type: application/json
+
+{ "productId": "22222222-2222-2222-2222-222222222222" }
+
+### 9. Pick the bread
+POST http://localhost:8089/api/fulfillment/orders/{{orderId}}/picks
+Authorization: Bearer {{pickerToken}}
+Content-Type: application/json
+
+{ "productId": "33333333-3333-3333-3333-333333333333", "quantity": 1 }
+
+### 10. Finish picking
+POST http://localhost:8089/api/fulfillment/orders/{{orderId}}/finish-picking
+Authorization: Bearer {{pickerToken}}
+
+### 11. Pack: fulfillment calls inventory CommitReservation with the PICKED quantities over gRPC
+POST http://localhost:8089/api/fulfillment/orders/{{orderId}}/pack
+Authorization: Bearer {{pickerToken}}
+
+### 12. Inventory: 2 milk left the shelf, the short-picked 1 is back on sale (reserved 0)
+GET http://localhost:8088/api/inventory/stores/11111111-1111-1111-1111-111111111111/stock?productId=22222222-2222-2222-2222-222222222222
+Authorization: Bearer {{adminToken}}
+
+### 13. Hand the bag to a courier
+POST http://localhost:8089/api/fulfillment/orders/{{orderId}}/hand-over
+Authorization: Bearer {{pickerToken}}
+Content-Type: application/json
+
+{ "courierId": "courier-7" }
+
+### 14. Customer sees the final order
+GET http://localhost:8089/api/fulfillment/orders/{{orderId}}
+Authorization: Bearer {{customerToken}}
+
+### --- things that should fail ---
+
+### Too much milk -> 409 Conflict (inventory said FAILED_PRECONDITION)
+POST http://localhost:8089/api/fulfillment/orders
+Authorization: Bearer {{customerToken}}
+Content-Type: application/json
+
+{ "storeId": "11111111-1111-1111-1111-111111111111",
+  "lines": [ { "productId": "22222222-2222-2222-2222-222222222222", "quantity": 999 } ] }
+
+### A picker cannot place orders -> 403
+POST http://localhost:8089/api/fulfillment/orders
+Authorization: Bearer {{pickerToken}}
+Content-Type: application/json
+
+{}
+
+### No token -> 401
+GET http://localhost:8089/api/fulfillment/orders/{{orderId}}
+
+### Stop inventory-service (Ctrl+C) and place an order -> 503 with Retry-After after 3 quick retries
+POST http://localhost:8089/api/fulfillment/orders
+Authorization: Bearer {{customerToken}}
+Content-Type: application/json
+
+{ "storeId": "11111111-1111-1111-1111-111111111111",
+  "lines": [ { "productId": "22222222-2222-2222-2222-222222222222", "quantity": 1 } ] }
