@@ -10,20 +10,41 @@
   "ssoSessionIdleTimeout": 1800,
   "roles": {
     "realm": [
-      { "name": "CUSTOMER", "description": "Orders food and groceries" },
-      { "name": "VENUE", "description": "Restaurant staff" },
-      { "name": "PICKER", "description": "Dark store picker" },
-      { "name": "COURIER", "description": "Delivery courier" },
-      { "name": "ADMIN", "description": "Platform and store operations admin" },
+      {
+        "name": "CUSTOMER",
+        "description": "Orders food and groceries"
+      },
+      {
+        "name": "VENUE",
+        "description": "Restaurant staff"
+      },
+      {
+        "name": "PICKER",
+        "description": "Dark store picker"
+      },
+      {
+        "name": "COURIER",
+        "description": "Delivery courier"
+      },
+      {
+        "name": "ADMIN",
+        "description": "Platform and store operations admin"
+      },
       {
         "name": "default-roles-quickdrop",
         "description": "Roles every new user gets",
         "composite": true,
-        "composites": { "realm": ["CUSTOMER"] }
+        "composites": {
+          "realm": [
+            "CUSTOMER"
+          ]
+        }
       }
     ]
   },
-  "defaultRole": { "name": "default-roles-quickdrop" },
+  "defaultRole": {
+    "name": "default-roles-quickdrop"
+  },
   "clients": [
     {
       "clientId": "bff-gateway",
@@ -36,8 +57,13 @@
       "standardFlowEnabled": true,
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
-      "redirectUris": ["http://localhost:8080/*"],
-      "webOrigins": ["http://localhost:8080", "http://localhost:3000"],
+      "redirectUris": [
+        "http://localhost:8080/*"
+      ],
+      "webOrigins": [
+        "http://localhost:8080",
+        "http://localhost:3000"
+      ],
       "attributes": {
         "pkce.code.challenge.method": "S256",
         "post.logout.redirect.uris": "http://localhost:8080/*##http://localhost:3000/*"
@@ -51,6 +77,17 @@
       "publicClient": true,
       "standardFlowEnabled": false,
       "directAccessGrantsEnabled": true
+    },
+    {
+      "clientId": "replenishment-service",
+      "name": "replenishment-service (service account, client credentials)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "replenishment-dev-secret",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false
     }
   ],
   "users": [
@@ -61,8 +98,16 @@
       "firstName": "Aino",
       "lastName": "Customer",
       "enabled": true,
-      "credentials": [{ "type": "password", "value": "password", "temporary": false }],
-      "realmRoles": ["CUSTOMER"]
+      "credentials": [
+        {
+          "type": "password",
+          "value": "password",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "CUSTOMER"
+      ]
     },
     {
       "username": "venue@quickdrop.dev",
@@ -71,8 +116,16 @@
       "firstName": "Veeti",
       "lastName": "Venue",
       "enabled": true,
-      "credentials": [{ "type": "password", "value": "password", "temporary": false }],
-      "realmRoles": ["VENUE"]
+      "credentials": [
+        {
+          "type": "password",
+          "value": "password",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "VENUE"
+      ]
     },
     {
       "username": "picker@quickdrop.dev",
@@ -81,8 +134,16 @@
       "firstName": "Pia",
       "lastName": "Picker",
       "enabled": true,
-      "credentials": [{ "type": "password", "value": "password", "temporary": false }],
-      "realmRoles": ["PICKER"]
+      "credentials": [
+        {
+          "type": "password",
+          "value": "password",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "PICKER"
+      ]
     },
     {
       "username": "courier@quickdrop.dev",
@@ -91,8 +152,16 @@
       "firstName": "Kalle",
       "lastName": "Courier",
       "enabled": true,
-      "credentials": [{ "type": "password", "value": "password", "temporary": false }],
-      "realmRoles": ["COURIER"]
+      "credentials": [
+        {
+          "type": "password",
+          "value": "password",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "COURIER"
+      ]
     },
     {
       "username": "admin@quickdrop.dev",
@@ -101,8 +170,16 @@
       "firstName": "Anna",
       "lastName": "Admin",
       "enabled": true,
-      "credentials": [{ "type": "password", "value": "password", "temporary": false }],
-      "realmRoles": ["ADMIN"]
+      "credentials": [
+        {
+          "type": "password",
+          "value": "password",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "ADMIN"
+      ]
     }
   ]
 }
