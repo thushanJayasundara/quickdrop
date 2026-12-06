@@ -13,7 +13,8 @@ import java.util.UUID
  * In-memory version of the four repository ports, with the same promises as Postgres:
  * unique SKU, optimistic locking, history + event written together with the price.
  */
-class InMemoryCatalog : ProductRepository, CampaignRepository, MarkdownRuleRepository, StorePriceRepository {
+class InMemoryCatalog : ProductRepository, CampaignRepository, MarkdownRuleRepository, StorePriceRepository,
+    ProcessedEventRepository {
     private val products = linkedMapOf<UUID, Product>()
     private val campaigns = linkedMapOf<UUID, Campaign>()
     private val rules = linkedMapOf<Pair<String, Int>, MarkdownRule>()
@@ -48,6 +49,11 @@ class InMemoryCatalog : ProductRepository, CampaignRepository, MarkdownRuleRepos
     @Synchronized
     override fun notEndedFor(productId: UUID, at: Instant) =
         campaigns.values.filter { it.productId == productId && it.endsAt.isAfter(at) }
+
+    @Synchronized
+    override fun productsWithBoundaryBetween(from: Instant, to: Instant) = campaigns.values
+        .filter { (it.startsAt > from && it.startsAt <= to) || (it.endsAt > from && it.endsAt <= to) }
+        .map { it.productId }.distinct()
 
     @Synchronized
     override fun all() = rules.values.toList()
@@ -91,6 +97,21 @@ class InMemoryCatalog : ProductRepository, CampaignRepository, MarkdownRuleRepos
         val all = history.filter { it.storeId == storeId && it.productId == productId }.map { PricePoint(it.newPrice, it.at) }
         val before = all.lastOrNull { it.from.isBefore(from) }
         return listOfNotNull(before) + all.filter { !it.from.isBefore(from) }
+    }
+
+    @Synchronized
+    override fun withExpiredMarkdowns(at: Instant) = prices.values
+        .filter { p -> p.markdowns.any { !it.validUntil.isAfter(at) } }
+        .map { Shelf(it.storeId, it.productId) }
+
+    val processed = mutableSetOf<UUID>()
+
+    @Synchronized
+    override fun isProcessed(eventId: UUID) = eventId in processed
+
+    @Synchronized
+    override fun markProcessed(eventId: UUID, at: Instant) {
+        processed += eventId
     }
 }
 

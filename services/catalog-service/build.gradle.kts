@@ -29,6 +29,9 @@ dependencies {
     // event payloads are built with buildJsonObject: no serialization compiler plugin needed yet
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.0")
 
+    // messaging (C3): the plain Kafka client (no framework), consumer + DLQ producer + outbox relay
+    implementation("org.apache.kafka:kafka-clients:3.9.0")
+
     implementation("org.slf4j:slf4j-api:2.0.16")
     runtimeOnly("ch.qos.logback:logback-classic:1.5.16")
 
@@ -40,6 +43,7 @@ dependencies {
     testImplementation(platform("org.testcontainers:testcontainers-bom:1.21.4"))
     testImplementation("org.testcontainers:postgresql")
     testImplementation("org.testcontainers:junit-jupiter")
+    testImplementation("org.testcontainers:kafka")
 }
 
 // Unit tests (fast, no Docker) and integration tests (*IT, real Postgres and Kafka in Docker)

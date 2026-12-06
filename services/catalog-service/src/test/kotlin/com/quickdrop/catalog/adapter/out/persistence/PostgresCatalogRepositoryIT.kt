@@ -5,6 +5,7 @@ import com.quickdrop.catalog.application.ConcurrentChangeException
 import com.quickdrop.catalog.application.DuplicateSkuException
 import com.quickdrop.catalog.application.LotNearExpiry
 import com.quickdrop.catalog.application.PriceEvents
+import com.quickdrop.catalog.application.Shelf
 import com.quickdrop.catalog.domain.Campaign
 import com.quickdrop.catalog.domain.Cents
 import com.quickdrop.catalog.domain.Discount
@@ -179,15 +180,55 @@ class PostgresCatalogRepositoryIT {
         assertEquals(listOf(Cents(249), Cents(299)), points.map { it.price })
     }
 
+    // ---------------------------------------------------------------- scheduler and consumer queries
+
+    @Test
+    fun `campaign boundaries are found in a half-open window`() {
+        val p = product()
+        val from = now
+        val to = now.plusSeconds(3600)
+        val starts = Campaign(UUID.randomUUID(), "Starts", p.id, null, Discount.PercentOff(10), to, to.plusSeconds(60))
+        repo.create(starts)
+        val other = product()
+        repo.create(Campaign(UUID.randomUUID(), "Ends", other.id, null, Discount.PercentOff(10), from.minusSeconds(60), from)) // ends AT from: not inside
+
+        val found = repo.productsWithBoundaryBetween(from, to)
+        assertTrue(p.id in found)
+        assertTrue(other.id !in found)
+        assertTrue(other.id in repo.productsWithBoundaryBetween(from.minusSeconds(1), to))
+    }
+
+    @Test
+    fun `shelves with run-out markdowns are found, live ones are not`() {
+        val p = product()
+        val store = UUID.randomUUID()
+        val created = StorePrice.create(store, p.id, Cents(249), emptyList(), now)
+        repo.save(created.price, created.change, null)
+        val marked = created.price.addMarkdown(Markdown(UUID.randomUUID(), 30, now.plusSeconds(600)), emptyList(), now)
+        repo.save(marked.price, marked.change, null)
+
+        assertTrue(Shelf(store, p.id) !in repo.withExpiredMarkdowns(now.plusSeconds(599)))
+        assertTrue(Shelf(store, p.id) in repo.withExpiredMarkdowns(now.plusSeconds(600)))
+    }
+
+    @Test
+    fun `processed events are remembered, marking twice is fine`() {
+        val id = UUID.randomUUID()
+        assertEquals(false, repo.isProcessed(id))
+        repo.markProcessed(id, now)
+        repo.markProcessed(id, now)
+        assertTrue(repo.isProcessed(id))
+    }
+
     // ---------------------------------------------------------------- use cases on real Postgres
 
     @Test
     fun `end to end - campaign with a was price, then a markdown beats it`() {
         val clock = Clock.fixed(now, ZoneOffset.UTC)
-        val service = CatalogService(repo, repo, repo, repo, clock)
+        val service = CatalogService(repo, repo, repo, repo, repo, clock)
         val p = service.createProduct("YOG-${UUID.randomUUID()}", "Yogurt", "dairy-e2e-${UUID.randomUUID()}", 14)
         val store = UUID.randomUUID()
-        val earlier = CatalogService(repo, repo, repo, repo, Clock.fixed(now.minusSeconds(10 * 86_400L), ZoneOffset.UTC))
+        val earlier = CatalogService(repo, repo, repo, repo, repo, Clock.fixed(now.minusSeconds(10 * 86_400L), ZoneOffset.UTC))
         earlier.setBasePrice(store, p.id, Cents(199))
 
         service.createCampaign("Week deal", p.id, null, Discount.PercentOff(20), now, now.plusSeconds(7 * 86_400L))

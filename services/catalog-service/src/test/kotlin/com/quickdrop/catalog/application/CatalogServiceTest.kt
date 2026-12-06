@@ -31,7 +31,7 @@ class CatalogServiceTest {
     @BeforeTest
     fun setUp() {
         repo = InMemoryCatalog()
-        service = CatalogService(repo, repo, repo, repo, clock)
+        service = CatalogService(repo, repo, repo, repo, repo, clock)
         milk = service.createProduct("MILK-1L", "Milk 1 l", "Dairy", 10).id
     }
 
@@ -216,6 +216,48 @@ class CatalogServiceTest {
         assertEquals(listOf(MarkdownRule("dairy", 2, 30)), service.markdownRules())
         assertTrue(service.deleteMarkdownRule("DAIRY", 2))
         assertEquals(false, service.deleteMarkdownRule("dairy", 2))
+    }
+
+    // ---------------------------------------------------------------- LotNearExpiry events
+
+    @Test
+    fun `a LotNearExpiry event is handled once, a redelivery is skipped early`() {
+        service.setMarkdownRule(MarkdownRule("dairy", 2, 30))
+        service.setBasePrice(store, milk, Cents(249))
+        val eventId = UUID.randomUUID()
+        val lot = LotNearExpiry(store, milk, UUID.randomUUID(), today)
+
+        assertEquals(LotOutcome.MARKDOWN_APPLIED, service.onLotNearExpiry(eventId, lot))
+        assertEquals(LotOutcome.DUPLICATE, service.onLotNearExpiry(eventId, lot))
+        assertEquals(Cents(174), service.price(store, milk).price)
+    }
+
+    @Test
+    fun `a lot of a product the catalog does not know is not an error`() {
+        val unknown = LotNearExpiry(store, UUID.randomUUID(), UUID.randomUUID(), today)
+        assertEquals(LotOutcome.NOT_APPLICABLE, service.onLotNearExpiry(UUID.randomUUID(), unknown))
+        assertNull(service.applyMarkdown(unknown))
+    }
+
+    // ---------------------------------------------------------------- scheduled repricing
+
+    @Test
+    fun `repriceDue picks up campaigns that started or ended and markdowns that ran out`() {
+        service.setMarkdownRule(MarkdownRule("dairy", 2, 30))
+        val bread = service.createProduct("BREAD-1", "Rye bread", "bakery", 4).id
+        service.setBasePrice(store, milk, Cents(249))
+        service.setBasePrice(store, bread, Cents(300))
+        val start = clock.now.plus(day(1))
+        service.createCampaign("Bread week", bread, null, Discount.PercentOff(50), start, start.plus(day(7)))
+        service.applyMarkdown(LotNearExpiry(store, milk, UUID.randomUUID(), today)) // until midnight Helsinki
+
+        val t0 = clock.now
+        clock.now = start // the next morning: campaign starts, yesterday's markdown is over
+        assertEquals(2, service.repriceDue(t0, clock.now))
+        assertEquals(Cents(150), service.price(store, bread).price)
+        assertEquals(Cents(249), service.price(store, milk).price)
+
+        assertEquals(0, service.repriceDue(t0, clock.now)) // same window again: nothing left to do
     }
 
     // ---------------------------------------------------------------- reads

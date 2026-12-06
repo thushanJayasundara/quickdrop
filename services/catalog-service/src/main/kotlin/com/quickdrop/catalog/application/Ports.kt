@@ -27,6 +27,9 @@ interface CampaignRepository {
 
     /** Campaigns for the product that are running or planned at [at] (not yet ended). */
     fun notEndedFor(productId: UUID, at: Instant): List<Campaign>
+
+    /** Products with a campaign that started or ended in (from, to]: their prices must be recomputed. */
+    fun productsWithBoundaryBetween(from: Instant, to: Instant): List<UUID>
 }
 
 interface MarkdownRuleRepository {
@@ -62,6 +65,20 @@ interface StorePriceRepository {
      * when the window began). Oldest first. Input for the EU reference price.
      */
     fun pricePoints(storeId: UUID, productId: UUID, from: Instant): List<PricePoint>
+
+    /** Shelf prices holding a markdown whose time ran out at [at]. */
+    fun withExpiredMarkdowns(at: Instant): List<Shelf>
+}
+
+/** One product in one store: the key of a StorePrice. */
+data class Shelf(val storeId: UUID, val productId: UUID)
+
+/** Kafka events already handled (idempotent consumer). */
+interface ProcessedEventRepository {
+    fun isProcessed(eventId: UUID): Boolean
+
+    /** Ignores an id that is already there. */
+    fun markProcessed(eventId: UUID, at: Instant)
 }
 
 class ProductNotFoundException(id: UUID) : RuntimeException("product $id not found")

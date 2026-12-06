@@ -5,7 +5,9 @@ import com.quickdrop.catalog.application.ConcurrentChangeException
 import com.quickdrop.catalog.application.DuplicateSkuException
 import com.quickdrop.catalog.application.MarkdownRuleRepository
 import com.quickdrop.catalog.application.OutboxEvent
+import com.quickdrop.catalog.application.ProcessedEventRepository
 import com.quickdrop.catalog.application.ProductRepository
+import com.quickdrop.catalog.application.Shelf
 import com.quickdrop.catalog.application.StorePriceRepository
 import com.quickdrop.catalog.domain.Campaign
 import com.quickdrop.catalog.domain.Cents
@@ -30,7 +32,7 @@ import java.util.UUID
 
 /** One Postgres adapter for all four repository ports: they share catalog_db. */
 class PostgresCatalogRepository(private val db: Database) :
-    ProductRepository, CampaignRepository, MarkdownRuleRepository, StorePriceRepository {
+    ProductRepository, CampaignRepository, MarkdownRuleRepository, StorePriceRepository, ProcessedEventRepository {
 
     // ---------------------------------------------------------------- products
 
@@ -102,6 +104,17 @@ class PostgresCatalogRepository(private val db: Database) :
         c.prepareStatement("SELECT * FROM campaigns WHERE product_id = ? AND ends_at > ? ORDER BY starts_at, id").use { st ->
             st.setObject(1, productId); st.setObject(2, at.utc())
             st.executeQuery().use { rs -> rs.map { toCampaign(it) } }
+        }
+    }
+
+    override fun productsWithBoundaryBetween(from: Instant, to: Instant): List<UUID> = db.read { c ->
+        c.prepareStatement(
+            """SELECT DISTINCT product_id FROM campaigns
+                WHERE (starts_at > ? AND starts_at <= ?) OR (ends_at > ? AND ends_at <= ?)
+                ORDER BY product_id""",
+        ).use { st ->
+            st.setObject(1, from.utc()); st.setObject(2, to.utc()); st.setObject(3, from.utc()); st.setObject(4, to.utc())
+            st.executeQuery().use { rs -> rs.map { it.getObject("product_id", UUID::class.java) } }
         }
     }
 
@@ -181,6 +194,34 @@ class PostgresCatalogRepository(private val db: Database) :
             st.setObject(4, storeId); st.setObject(5, productId); st.setObject(6, from.utc())
             st.executeQuery().use { rs ->
                 rs.map { PricePoint(Cents(it.getLong("new_cents")), it.getObject("changed_at", OffsetDateTime::class.java).toInstant()) }
+            }
+        }
+    }
+
+    override fun withExpiredMarkdowns(at: Instant): List<Shelf> = db.read { c ->
+        c.prepareStatement(
+            "SELECT DISTINCT store_id, product_id FROM store_markdowns WHERE valid_until <= ? ORDER BY store_id, product_id",
+        ).use { st ->
+            st.setObject(1, at.utc())
+            st.executeQuery().use { rs ->
+                rs.map { Shelf(it.getObject("store_id", UUID::class.java), it.getObject("product_id", UUID::class.java)) }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- processed events
+
+    override fun isProcessed(eventId: UUID): Boolean = db.read { c ->
+        c.prepareStatement("SELECT 1 FROM processed_events WHERE event_id = ?").use { st ->
+            st.setObject(1, eventId)
+            st.executeQuery().use { it.next() }
+        }
+    }
+
+    override fun markProcessed(eventId: UUID, at: Instant) {
+        db.transaction { c ->
+            c.prepareStatement("INSERT INTO processed_events (event_id, processed_at) VALUES (?, ?) ON CONFLICT DO NOTHING").use { st ->
+                st.setObject(1, eventId); st.setObject(2, at.utc()); st.executeUpdate()
             }
         }
     }

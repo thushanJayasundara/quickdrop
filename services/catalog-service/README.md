@@ -66,14 +66,48 @@ Tables (Flyway `V1__init.sql`): `products`, `store_prices` (+ `version`), `store
   "changedAt": "2026-12-06T10:00:00Z" }
 ```
 
+## Events and time (C3)
+
+```
+inventory-service                         catalog-service
+ near-expiry job (every 5 min)             InventoryEventHandler
+   lots with stock, ≤ 3 store days left      LotNearExpiry → onLotNearExpiry → markdown
+   → LotNearExpiry ──▶ inventory.stock ──▶   other stock events → ignored
+   (once per lot per store day)              broken JSON → inventory.stock.catalog-service.dlq
+
+                                           RepricingJob (every 30 s, window (watermark, now])
+                                             campaign started / ended → reprice product in every store
+                                             markdown ran out (end of best-before day) → reprice shelf
+
+                                           OutboxRelay (every 1 s) ──▶ catalog.prices (PriceChanged)
+```
+
+- **Consumer:** at least once (commit after handling), 3 tries with backoff, then a DLQ named per
+  consumer group (`inventory.stock.catalog-service.dlq`) so replenishment's poison and ours never mix.
+- **Duplicates:** `processed_events` skips a redelivered event early. The id is written after the
+  markdown is saved (not in the same transaction): a crash in between only repeats harmless work,
+  because the domain keeps one markdown per lot.
+- **Scheduler watermark** lives in memory. At startup it looks back 24 h, so changes missed while
+  the service was down are caught up. A failed tick keeps the watermark and tries the same window again.
+- **Unknown product** in a LotNearExpiry (inventory stocks something the catalog does not know): logged and skipped, not an error.
+
+| Variable | Default |
+|---|---|
+| `DATABASE_URL` / `DATABASE_USER` / `DATABASE_PASSWORD` | `jdbc:postgresql://localhost:5432/catalog_db` / `quickdrop` / `quickdrop` |
+| `KAFKA_BROKERS` | `localhost:29092` |
+| `STORE_TIMEZONE` | `Europe/Helsinki` (what "today" means for a best-before date) |
+| `REPRICING_INTERVAL` | `30s` |
+
+Run locally (infrastructure from `infra/docker-compose.yml` must be up): `./gradlew run`.
+
 ## Build plan
 
 | Step | What | Status |
 |---|---|---|
 | C1 | Domain: money, products, campaigns, markdown policy, store price, reference price + unit tests | done |
 | C2 | Use cases, Postgres (JDBC + Flyway), price history, outbox for `PriceChanged`, Testcontainers | done |
-| C3 | Outbox relay to `catalog.prices`; Kafka consumer for `LotNearExpiry` (idempotent, DLQ); repricing scheduler for campaign start/end and markdown expiry; inventory-service starts emitting `LotNearExpiry` | next |
-| C4 | gRPC `GetPrices` server (JWT checked), Ktor REST API for buyers (prices, campaigns, rules) | |
+| C3 | Outbox relay to `catalog.prices`; Kafka consumer for `LotNearExpiry` (idempotent, DLQ); repricing scheduler for campaign start/end and markdown expiry; inventory-service starts emitting `LotNearExpiry` | done |
+| C4 | gRPC `GetPrices` server (JWT checked), Ktor REST API for buyers (prices, campaigns, rules) | next |
 | C5 | Metrics, Dockerfile, CI, compose entry, Prometheus job, `requests.http` demo | |
 
 ## Run the tests

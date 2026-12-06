@@ -32,8 +32,11 @@ data class PriceView(
     val wasPrice: Cents?,
 )
 
-/** A lot that inventory says will expire soon (LotNearExpiry, consumed in C3). */
+/** A lot that inventory says will expire soon (inventory.stock LotNearExpiry). */
 data class LotNearExpiry(val storeId: UUID, val productId: UUID, val lotId: UUID, val expiresOn: LocalDate)
+
+/** What happened to one LotNearExpiry event. */
+enum class LotOutcome { MARKDOWN_APPLIED, NOT_APPLICABLE, DUPLICATE }
 
 /**
  * The catalog use cases. Plain Kotlin: no Ktor, no SQL, no Kafka.
@@ -47,6 +50,7 @@ class CatalogService(
     private val campaigns: CampaignRepository,
     private val rules: MarkdownRuleRepository,
     private val prices: StorePriceRepository,
+    private val processed: ProcessedEventRepository,
     private val clock: Clock,
     private val zone: ZoneId = ZoneId.of("Europe/Helsinki"), // best-before dates are store days
 ) {
@@ -123,7 +127,11 @@ class CatalogService(
      * Safe to call twice with the same lot: the domain keeps one markdown per lot.
      */
     fun applyMarkdown(lot: LotNearExpiry): StorePrice? = retrying {
-        val product = product(lot.productId)
+        val product = products.find(lot.productId)
+        if (product == null) {
+            log.warn("lot {} near expiry for product {} that the catalog does not know, ignoring", lot.lotId, lot.productId)
+            return@retrying null
+        }
         val now = clock.instant()
         val markdown = MarkdownPolicy(rules.all())
             .markdownFor(product, lot.lotId, lot.expiresOn, LocalDate.now(clock.withZone(zone)), zone)
@@ -136,6 +144,20 @@ class CatalogService(
         persist(current.addMarkdown(markdown, campaigns.notEndedFor(lot.productId, now), now), current)
     }
 
+    /**
+     * The Kafka entry point. Kafka delivers at least once, so the same event can come twice.
+     *
+     * The event id is recorded AFTER the markdown is saved, not in the same transaction. A crash in
+     * between means the event is handled again, which is safe: the domain keeps one markdown per
+     * lot, so a repeat changes nothing. processed_events just skips that work early.
+     */
+    fun onLotNearExpiry(eventId: UUID, lot: LotNearExpiry): LotOutcome {
+        if (processed.isProcessed(eventId)) return LotOutcome.DUPLICATE
+        val price = applyMarkdown(lot)
+        processed.markProcessed(eventId, clock.instant())
+        return if (price != null) LotOutcome.MARKDOWN_APPLIED else LotOutcome.NOT_APPLICABLE
+    }
+
     // ---------------------------------------------------------------- repricing
 
     /** Campaigns start and end, markdowns run out: recompute one price (the C3 scheduler calls this). */
@@ -143,6 +165,20 @@ class CatalogService(
         val current = prices.find(storeId, productId) ?: throw StorePriceNotFoundException(storeId, productId)
         val now = clock.instant()
         persist(current.reprice(campaigns.notEndedFor(productId, now), now), current)
+    }
+
+    /**
+     * The scheduler's work for the window (from, to]: products whose campaign started or ended,
+     * and shelves whose markdown ran out. Returns how many selling prices moved. Safe to run twice
+     * for the same window (and from several instances): repricing an up-to-date price changes nothing.
+     */
+    fun repriceDue(from: Instant, to: Instant): Int {
+        val byCampaign = campaigns.productsWithBoundaryBetween(from, to).sumOf { repriceProduct(it) }
+        val byMarkdown = prices.withExpiredMarkdowns(to).count { shelf ->
+            val before = prices.find(shelf.storeId, shelf.productId)?.current?.price
+            reprice(shelf.storeId, shelf.productId).current.price != before
+        }
+        return byCampaign + byMarkdown
     }
 
     /** Reprices the product in every store. Returns how many selling prices moved. */
