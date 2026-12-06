@@ -12,16 +12,19 @@ import (
 
 // Config holds everything the service needs to start.
 type Config struct {
-	DatabaseURL    string
-	GRPCPort       int
-	HTTPPort       int
-	ReservationTTL time.Duration
-	ExpiryInterval time.Duration // how often the reservation timeout job runs
-	OutboxInterval time.Duration // how often the outbox relay looks for new events
-	KafkaBrokers   []string
-	AuthEnabled    bool
-	JWKSURL        string // where to download Keycloak's public keys
-	ExpectedIssuer string // the "iss" a valid token must carry
+	DatabaseURL        string
+	GRPCPort           int
+	HTTPPort           int
+	ReservationTTL     time.Duration
+	ExpiryInterval     time.Duration  // how often the reservation timeout job runs
+	OutboxInterval     time.Duration  // how often the outbox relay looks for new events
+	NearExpiryInterval time.Duration  // how often lots are checked for LotNearExpiry
+	NearExpiryDays     int            // report lots expiring within this many store days
+	StoreLocation      *time.Location // store time zone: decides what "today" is for expiry dates
+	KafkaBrokers       []string
+	AuthEnabled        bool
+	JWKSURL            string // where to download Keycloak's public keys
+	ExpectedIssuer     string // the "iss" a valid token must carry
 }
 
 // Load reads the environment. Unknown or invalid values are an error at startup,
@@ -49,6 +52,19 @@ func Load() (Config, error) {
 	}
 	if c.OutboxInterval, err = envDuration("OUTBOX_INTERVAL", time.Second); err != nil {
 		return c, err
+	}
+	if c.NearExpiryInterval, err = envDuration("NEAR_EXPIRY_INTERVAL", 5*time.Minute); err != nil {
+		return c, err
+	}
+	if c.NearExpiryDays, err = envInt("NEAR_EXPIRY_DAYS", 3); err != nil {
+		return c, err
+	}
+	if c.NearExpiryDays < 0 {
+		return c, fmt.Errorf("NEAR_EXPIRY_DAYS must not be negative, got %d", c.NearExpiryDays)
+	}
+	zone := env("STORE_TIMEZONE", "Europe/Helsinki")
+	if c.StoreLocation, err = time.LoadLocation(zone); err != nil {
+		return c, fmt.Errorf("STORE_TIMEZONE %q: %w", zone, err)
 	}
 	return c, nil
 }

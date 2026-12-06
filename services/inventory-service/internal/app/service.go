@@ -161,3 +161,21 @@ func (s *Service) Reservation(ctx context.Context, orderID uuid.UUID) (*domain.R
 func (s *Service) StockLevels(ctx context.Context, storeID uuid.UUID, productIDs []uuid.UUID) ([]domain.StockItem, error) {
 	return s.repo.StockLevels(ctx, storeID, productIDs)
 }
+
+// ReportNearExpiry writes a LotNearExpiry event for every lot with stock left that expires within
+// horizonDays store days (0 = today only). Each lot is reported at most once per store day.
+// loc is the store's time zone: "today" in Helsinki starts at 22:00 UTC the evening before.
+// Returns how many lots were reported. Run by a scheduler.
+func (s *Service) ReportNearExpiry(ctx context.Context, loc *time.Location, horizonDays, limit int) (int, error) {
+	if horizonDays < 0 {
+		return 0, fmt.Errorf("horizon must not be negative, got %d", horizonDays)
+	}
+	now := s.now()
+	y, m, d := now.In(loc).Date()
+	today := time.Date(y, m, d, 0, 0, 0, 0, time.UTC) // a date, stored like lot expiry dates
+	lots, err := s.repo.ReportLotsNearExpiry(ctx, today, today.AddDate(0, 0, horizonDays), now, limit)
+	if err != nil {
+		return 0, fmt.Errorf("report lots near expiry: %w", err)
+	}
+	return len(lots), nil
+}

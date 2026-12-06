@@ -66,6 +66,7 @@ Health (`grpc.health.v1`) and reflection are open, so `grpcurl -plaintext localh
 | `KAFKA_BROKERS` | `localhost:29092` |
 | `RESERVATION_TTL` | `15m` |
 | `EXPIRY_INTERVAL` / `OUTBOX_INTERVAL` | `30s` / `1s` |
+| `NEAR_EXPIRY_INTERVAL` / `NEAR_EXPIRY_DAYS` / `STORE_TIMEZONE` | `5m` / `3` / `Europe/Helsinki` |
 | `AUTH_ENABLED` | `true` |
 | `JWKS_URL` | `http://localhost:8081/realms/quickdrop/protocol/openid-connect/certs` |
 | `EXPECTED_ISSUER` | `http://localhost:8081/realms/quickdrop` |

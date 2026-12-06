@@ -17,6 +17,7 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+	_ "time/tzdata" // time zone database inside the binary: STORE_TIMEZONE works on any base image
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -114,6 +115,7 @@ func run(log *slog.Logger) error {
 	// --- background workers ---
 	relay := outbox.NewRelay(repo, telemetry.CountingPublisher{Next: publisher}, cfg.OutboxInterval, 100, log)
 	expiry := scheduler.NewExpiryJob(svc, cfg.ExpiryInterval, 100, log)
+	nearExpiry := scheduler.NewNearExpiryJob(svc, cfg.NearExpiryInterval, cfg.NearExpiryDays, cfg.StoreLocation, 100, log)
 
 	// errgroup: run servers and workers side by side; if one fails, ctx is cancelled and everything stops.
 	g, ctx := errgroup.WithContext(ctx)
@@ -126,6 +128,12 @@ func run(log *slog.Logger) error {
 	g.Go(func() error {
 		log.Info("reservation timeout job started", "interval", cfg.ExpiryInterval.String())
 		return expiry.Run(ctx)
+	})
+
+	g.Go(func() error {
+		log.Info("near-expiry job started", "interval", cfg.NearExpiryInterval.String(),
+			"days", cfg.NearExpiryDays, "timezone", cfg.StoreLocation.String())
+		return nearExpiry.Run(ctx)
 	})
 
 	g.Go(func() error {

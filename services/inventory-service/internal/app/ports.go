@@ -52,6 +52,21 @@ type StockRepository interface {
 
 	// StockLevels returns the stock of the given products in one store. Unknown products are left out.
 	StockLevels(ctx context.Context, storeID uuid.UUID, productIDs []uuid.UUID) ([]domain.StockItem, error)
+
+	// ReportLotsNearExpiry finds up to limit lots that still have stock, expire between today and
+	// lastDay (both included, store days) and were not reported today yet. For each it writes a
+	// LotNearExpiry event to the outbox and remembers today, all in one transaction, so a lot is
+	// reported at most once per store day even with several instances running.
+	ReportLotsNearExpiry(ctx context.Context, today, lastDay time.Time, at time.Time, limit int) ([]NearExpiryLot, error)
+}
+
+// NearExpiryLot is a lot that will expire soon: catalog marks its product down (LotNearExpiry).
+type NearExpiryLot struct {
+	LotID     uuid.UUID
+	StoreID   uuid.UUID
+	ProductID uuid.UUID
+	Quantity  int
+	ExpiresOn time.Time // a date
 }
 
 // Delivery is one received lot.
