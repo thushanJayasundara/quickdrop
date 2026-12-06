@@ -82,6 +82,8 @@ Java / Kotlin layout:
 
 ## 3. Communication
 
+Diagrams: [communication.md](communication.md) (platform map and one grocery order end to end).
+
 ### gRPC (needs an answer now)
 
 | Caller → callee | Calls |
