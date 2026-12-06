@@ -234,6 +234,25 @@ func TestParallelRetriesOfOneOrderReserveOnce(t *testing.T) {
 	}
 }
 
+func TestCommitShortPickGivesTheRestBack(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	milk := uuid.New()
+	w.receive(t, milk, 10, 5)
+
+	r, err := w.reserve(milk, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The picker found only 2 of the 3 reserved milks.
+	if _, err := w.svc.Commit(ctx, r.OrderID, []domain.ReservationLine{{ProductID: milk, Quantity: 2}}); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	if s := w.level(t, milk); s.OnHand != 8 || s.Reserved != 0 || s.Available() != 8 {
+		t.Errorf("stock = %+v, want on hand 8 (2 sold), reserved 0 (1 back on sale)", s)
+	}
+}
+
 func TestCommitUsesOldestLotFirstAndWritesLedgerAndOutbox(t *testing.T) {
 	ctx := context.Background()
 	w := newWorld(t)
@@ -245,7 +264,7 @@ func TestCommitUsesOldestLotFirstAndWritesLedgerAndOutbox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.svc.Commit(ctx, r.OrderID); err != nil {
+	if _, err := w.svc.Commit(ctx, r.OrderID, nil); err != nil {
 		t.Fatalf("commit: %v", err)
 	}
 
@@ -289,7 +308,7 @@ func TestCommitAndCancelRaceExactlyOneWins(t *testing.T) {
 	var wg sync.WaitGroup
 	var commitErr, releaseErr error
 	wg.Add(2)
-	go func() { defer wg.Done(); _, commitErr = w.svc.Commit(ctx, r.OrderID) }()
+	go func() { defer wg.Done(); _, commitErr = w.svc.Commit(ctx, r.OrderID, nil) }()
 	go func() { defer wg.Done(); _, releaseErr = w.svc.Release(ctx, r.OrderID) }()
 	wg.Wait()
 

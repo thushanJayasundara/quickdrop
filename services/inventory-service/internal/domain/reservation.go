@@ -36,6 +36,10 @@ type Reservation struct {
 	Status    ReservationStatus
 	CreatedAt time.Time
 	ExpiresAt time.Time
+
+	// Returned is set by CommitPicked: what was reserved but not picked (short picks).
+	// The repository puts it back on sale in the same transaction as the commit.
+	Returned []ReservationLine
 }
 
 // NewReservation validates the lines and creates a PENDING reservation that expires after ttl.
@@ -69,14 +73,54 @@ func (r *Reservation) IsExpired(now time.Time) bool {
 	return r.Status == StatusPending && !now.Before(r.ExpiresAt)
 }
 
-// Commit marks the reservation as packed. Only a pending, unexpired reservation can be committed.
-func (r *Reservation) Commit(now time.Time) error {
+// Commit marks the whole reservation as packed. Only a pending, unexpired reservation can be committed.
+func (r *Reservation) Commit(now time.Time) error { return r.CommitPicked(nil, now) }
+
+// CommitPicked marks the reservation as packed with what the picker really put in the bag.
+// Afterwards Lines holds what leaves the shelf and Returned what goes back on sale.
+// An empty picked list means "everything reserved was picked".
+func (r *Reservation) CommitPicked(picked []ReservationLine, now time.Time) error {
 	if r.Status != StatusPending {
 		return ErrReservationNotOpen
 	}
 	if r.IsExpired(now) {
 		return ErrReservationExpired
 	}
+	if len(picked) == 0 {
+		r.Status = StatusCommitted
+		return nil
+	}
+
+	reserved := make(map[uuid.UUID]int, len(r.Lines))
+	for _, l := range r.Lines {
+		reserved[l.ProductID] = l.Quantity
+	}
+	took := make(map[uuid.UUID]int, len(picked))
+	for _, p := range picked {
+		q, ok := reserved[p.ProductID]
+		switch {
+		case !ok:
+			return ErrNotReserved
+		case p.Quantity <= 0:
+			return ErrInvalidQuantity
+		case took[p.ProductID] > 0:
+			return ErrDuplicateProduct
+		case p.Quantity > q:
+			return ErrPickedTooMany
+		}
+		took[p.ProductID] = p.Quantity
+	}
+
+	var take, back []ReservationLine
+	for _, l := range r.Lines { // keep the reservation's line order
+		if q := took[l.ProductID]; q > 0 {
+			take = append(take, ReservationLine{ProductID: l.ProductID, Quantity: q})
+		}
+		if rest := l.Quantity - took[l.ProductID]; rest > 0 {
+			back = append(back, ReservationLine{ProductID: l.ProductID, Quantity: rest})
+		}
+	}
+	r.Lines, r.Returned = take, back
 	r.Status = StatusCommitted
 	return nil
 }

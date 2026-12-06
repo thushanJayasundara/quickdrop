@@ -42,13 +42,9 @@ func (s *Server) ReserveStock(ctx context.Context, req *inventoryv1.ReserveStock
 	if err != nil {
 		return nil, err
 	}
-	lines := make([]domain.ReservationLine, 0, len(req.GetLines()))
-	for _, l := range req.GetLines() {
-		productID, err := parseID("product_id", l.GetProductId())
-		if err != nil {
-			return nil, err
-		}
-		lines = append(lines, domain.ReservationLine{ProductID: productID, Quantity: int(l.GetQuantity())})
+	lines, err := parseLines(req.GetLines())
+	if err != nil {
+		return nil, err
 	}
 
 	r, err := s.svc.Reserve(ctx, app.ReserveCommand{OrderID: orderID, StoreID: storeID, Lines: lines})
@@ -64,7 +60,11 @@ func (s *Server) CommitReservation(ctx context.Context, req *inventoryv1.CommitR
 	if err != nil {
 		return nil, err
 	}
-	r, err := s.svc.Commit(ctx, orderID)
+	picked, err := parseLines(req.GetPicked())
+	if err != nil {
+		return nil, err
+	}
+	r, err := s.svc.Commit(ctx, orderID, picked)
 	if err != nil {
 		return nil, s.toStatus(err)
 	}
@@ -154,7 +154,9 @@ func (s *Server) toStatus(err error) error {
 	case errors.Is(err, domain.ErrInvalidQuantity),
 		errors.Is(err, domain.ErrEmptyReservation),
 		errors.Is(err, domain.ErrDuplicateProduct),
-		errors.Is(err, domain.ErrInvalidExpiry):
+		errors.Is(err, domain.ErrInvalidExpiry),
+		errors.Is(err, domain.ErrNotReserved),
+		errors.Is(err, domain.ErrPickedTooMany):
 		return status.Error(codes.InvalidArgument, err.Error())
 	case errors.Is(err, app.ErrNotFound), errors.Is(err, app.ErrUnknownStore):
 		return status.Error(codes.NotFound, err.Error())
@@ -184,6 +186,18 @@ func reservationResult(err error) string {
 	default:
 		return "error"
 	}
+}
+
+func parseLines(in []*inventoryv1.ReservationLine) ([]domain.ReservationLine, error) {
+	lines := make([]domain.ReservationLine, 0, len(in))
+	for _, l := range in {
+		productID, err := parseID("product_id", l.GetProductId())
+		if err != nil {
+			return nil, err
+		}
+		lines = append(lines, domain.ReservationLine{ProductID: productID, Quantity: int(l.GetQuantity())})
+	}
+	return lines, nil
 }
 
 func parseID(field, value string) (uuid.UUID, error) {

@@ -145,7 +145,7 @@ func TestCommit_TakesItemsOffTheShelfAndWritesTheLedger(t *testing.T) {
 	f := newFixture(t, map[uuid.UUID]int{milk: 10})
 	r, _ := f.svc.Reserve(ctx, order(line(milk, 3)))
 
-	committed, err := f.svc.Commit(ctx, r.OrderID)
+	committed, err := f.svc.Commit(ctx, r.OrderID, nil)
 
 	if err != nil || committed.Status != domain.StatusCommitted {
 		t.Fatalf("Commit: %v", err)
@@ -165,9 +165,9 @@ func TestCommit_TakesItemsOffTheShelfAndWritesTheLedger(t *testing.T) {
 func TestCommit_IsIdempotent(t *testing.T) {
 	f := newFixture(t, map[uuid.UUID]int{milk: 10})
 	r, _ := f.svc.Reserve(ctx, order(line(milk, 3)))
-	_, _ = f.svc.Commit(ctx, r.OrderID)
+	_, _ = f.svc.Commit(ctx, r.OrderID, nil)
 
-	_, err := f.svc.Commit(ctx, r.OrderID)
+	_, err := f.svc.Commit(ctx, r.OrderID, nil)
 
 	if err != nil {
 		t.Fatalf("second commit: %v", err)
@@ -182,7 +182,7 @@ func TestCommit_TooLateIsRefused(t *testing.T) {
 	r, _ := f.svc.Reserve(ctx, order(line(milk, 3)))
 	f.now = start.Add(16 * time.Minute)
 
-	_, err := f.svc.Commit(ctx, r.OrderID)
+	_, err := f.svc.Commit(ctx, r.OrderID, nil)
 
 	if !errors.Is(err, domain.ErrReservationExpired) {
 		t.Fatalf("err = %v, want ErrReservationExpired", err)
@@ -207,7 +207,7 @@ func TestRelease_GivesStockBackAndIsIdempotent(t *testing.T) {
 func TestRelease_CommittedOrderCannotBeReleased(t *testing.T) {
 	f := newFixture(t, map[uuid.UUID]int{milk: 10})
 	r, _ := f.svc.Reserve(ctx, order(line(milk, 4)))
-	_, _ = f.svc.Commit(ctx, r.OrderID)
+	_, _ = f.svc.Commit(ctx, r.OrderID, nil)
 
 	_, err := f.svc.Release(ctx, r.OrderID)
 
@@ -260,7 +260,7 @@ func TestReceive_Validates(t *testing.T) {
 
 func TestUnknownOrderIsNotFound(t *testing.T) {
 	f := newFixture(t, nil)
-	if _, err := f.svc.Commit(ctx, uuid.New()); !errors.Is(err, app.ErrNotFound) {
+	if _, err := f.svc.Commit(ctx, uuid.New(), nil); !errors.Is(err, app.ErrNotFound) {
 		t.Errorf("err = %v, want ErrNotFound", err)
 	}
 }

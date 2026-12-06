@@ -23,6 +23,9 @@ var (
 	ErrOutOfStock = errors.New("not enough stock for this order")
 	// ErrStockUnavailable: inventory did not answer (down, timeout). Safe to retry later.
 	ErrStockUnavailable = errors.New("inventory is not available, try again")
+	// ErrReservationLost: the reservation expired or was released before packing
+	// (for example the order sat too long in the queue). The order cannot be packed.
+	ErrReservationLost = errors.New("stock reservation expired or was released")
 )
 
 // OrderRepository is everything the use cases need from storage.

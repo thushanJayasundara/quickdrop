@@ -322,8 +322,12 @@ func (x *ReserveStockResponse) GetReservation() *Reservation {
 }
 
 type CommitReservationRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	OrderId       string                 `protobuf:"bytes,1,opt,name=order_id,json=orderId,proto3" json:"order_id,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	OrderId string                 `protobuf:"bytes,1,opt,name=order_id,json=orderId,proto3" json:"order_id,omitempty"`
+	// What was really put in the bag. Empty = everything reserved (the behaviour before this
+	// field existed, so older callers keep working). Each line must be a reserved product with
+	// a quantity between 1 and what was reserved.
+	Picked        []*ReservationLine `protobuf:"bytes,2,rep,name=picked,proto3" json:"picked,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -363,6 +367,13 @@ func (x *CommitReservationRequest) GetOrderId() string {
 		return x.OrderId
 	}
 	return ""
+}
+
+func (x *CommitReservationRequest) GetPicked() []*ReservationLine {
+	if x != nil {
+		return x.Picked
+	}
+	return nil
 }
 
 type CommitReservationResponse struct {
@@ -795,9 +806,10 @@ const file_inventory_v1_inventory_proto_rawDesc = "" +
 	"\bstore_id\x18\x02 \x01(\tR\astoreId\x123\n" +
 	"\x05lines\x18\x03 \x03(\v2\x1d.inventory.v1.ReservationLineR\x05lines\"S\n" +
 	"\x14ReserveStockResponse\x12;\n" +
-	"\vreservation\x18\x01 \x01(\v2\x19.inventory.v1.ReservationR\vreservation\"5\n" +
+	"\vreservation\x18\x01 \x01(\v2\x19.inventory.v1.ReservationR\vreservation\"l\n" +
 	"\x18CommitReservationRequest\x12\x19\n" +
-	"\border_id\x18\x01 \x01(\tR\aorderId\"X\n" +
+	"\border_id\x18\x01 \x01(\tR\aorderId\x125\n" +
+	"\x06picked\x18\x02 \x03(\v2\x1d.inventory.v1.ReservationLineR\x06picked\"X\n" +
 	"\x19CommitReservationResponse\x12;\n" +
 	"\vreservation\x18\x01 \x01(\v2\x19.inventory.v1.ReservationR\vreservation\"6\n" +
 	"\x19ReleaseReservationRequest\x12\x19\n" +
@@ -876,24 +888,25 @@ var file_inventory_v1_inventory_proto_depIdxs = []int32{
 	14, // 2: inventory.v1.Reservation.expires_at:type_name -> google.protobuf.Timestamp
 	1,  // 3: inventory.v1.ReserveStockRequest.lines:type_name -> inventory.v1.ReservationLine
 	2,  // 4: inventory.v1.ReserveStockResponse.reservation:type_name -> inventory.v1.Reservation
-	2,  // 5: inventory.v1.CommitReservationResponse.reservation:type_name -> inventory.v1.Reservation
-	2,  // 6: inventory.v1.ReleaseReservationResponse.reservation:type_name -> inventory.v1.Reservation
-	10, // 7: inventory.v1.GetStockLevelsResponse.levels:type_name -> inventory.v1.StockLevel
-	3,  // 8: inventory.v1.InventoryService.ReserveStock:input_type -> inventory.v1.ReserveStockRequest
-	5,  // 9: inventory.v1.InventoryService.CommitReservation:input_type -> inventory.v1.CommitReservationRequest
-	7,  // 10: inventory.v1.InventoryService.ReleaseReservation:input_type -> inventory.v1.ReleaseReservationRequest
-	9,  // 11: inventory.v1.InventoryService.GetStockLevels:input_type -> inventory.v1.GetStockLevelsRequest
-	12, // 12: inventory.v1.InventoryService.ReceiveStock:input_type -> inventory.v1.ReceiveStockRequest
-	4,  // 13: inventory.v1.InventoryService.ReserveStock:output_type -> inventory.v1.ReserveStockResponse
-	6,  // 14: inventory.v1.InventoryService.CommitReservation:output_type -> inventory.v1.CommitReservationResponse
-	8,  // 15: inventory.v1.InventoryService.ReleaseReservation:output_type -> inventory.v1.ReleaseReservationResponse
-	11, // 16: inventory.v1.InventoryService.GetStockLevels:output_type -> inventory.v1.GetStockLevelsResponse
-	13, // 17: inventory.v1.InventoryService.ReceiveStock:output_type -> inventory.v1.ReceiveStockResponse
-	13, // [13:18] is the sub-list for method output_type
-	8,  // [8:13] is the sub-list for method input_type
-	8,  // [8:8] is the sub-list for extension type_name
-	8,  // [8:8] is the sub-list for extension extendee
-	0,  // [0:8] is the sub-list for field type_name
+	1,  // 5: inventory.v1.CommitReservationRequest.picked:type_name -> inventory.v1.ReservationLine
+	2,  // 6: inventory.v1.CommitReservationResponse.reservation:type_name -> inventory.v1.Reservation
+	2,  // 7: inventory.v1.ReleaseReservationResponse.reservation:type_name -> inventory.v1.Reservation
+	10, // 8: inventory.v1.GetStockLevelsResponse.levels:type_name -> inventory.v1.StockLevel
+	3,  // 9: inventory.v1.InventoryService.ReserveStock:input_type -> inventory.v1.ReserveStockRequest
+	5,  // 10: inventory.v1.InventoryService.CommitReservation:input_type -> inventory.v1.CommitReservationRequest
+	7,  // 11: inventory.v1.InventoryService.ReleaseReservation:input_type -> inventory.v1.ReleaseReservationRequest
+	9,  // 12: inventory.v1.InventoryService.GetStockLevels:input_type -> inventory.v1.GetStockLevelsRequest
+	12, // 13: inventory.v1.InventoryService.ReceiveStock:input_type -> inventory.v1.ReceiveStockRequest
+	4,  // 14: inventory.v1.InventoryService.ReserveStock:output_type -> inventory.v1.ReserveStockResponse
+	6,  // 15: inventory.v1.InventoryService.CommitReservation:output_type -> inventory.v1.CommitReservationResponse
+	8,  // 16: inventory.v1.InventoryService.ReleaseReservation:output_type -> inventory.v1.ReleaseReservationResponse
+	11, // 17: inventory.v1.InventoryService.GetStockLevels:output_type -> inventory.v1.GetStockLevelsResponse
+	13, // 18: inventory.v1.InventoryService.ReceiveStock:output_type -> inventory.v1.ReceiveStockResponse
+	14, // [14:19] is the sub-list for method output_type
+	9,  // [9:14] is the sub-list for method input_type
+	9,  // [9:9] is the sub-list for extension type_name
+	9,  // [9:9] is the sub-list for extension extendee
+	0,  // [0:9] is the sub-list for field type_name
 }
 
 func init() { file_inventory_v1_inventory_proto_init() }

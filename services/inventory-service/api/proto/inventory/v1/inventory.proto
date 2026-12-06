@@ -15,6 +15,7 @@ service InventoryService {
   rpc ReserveStock(ReserveStockRequest) returns (ReserveStockResponse);
 
   // The order was packed: reserved items leave the shelf, oldest lots first. Idempotent.
+  // With picked lines (short picks), only those leave the shelf; the rest goes back on sale.
   rpc CommitReservation(CommitReservationRequest) returns (CommitReservationResponse);
 
   // The order was cancelled: reserved stock goes back on sale. Idempotent.
@@ -61,6 +62,10 @@ message ReserveStockResponse {
 
 message CommitReservationRequest {
   string order_id = 1;
+  // What was really put in the bag. Empty = everything reserved (the behaviour before this
+  // field existed, so older callers keep working). Each line must be a reserved product with
+  // a quantity between 1 and what was reserved.
+  repeated ReservationLine picked = 2;
 }
 
 message CommitReservationResponse {

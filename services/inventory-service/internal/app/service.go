@@ -64,9 +64,10 @@ func (s *Service) Reserve(ctx context.Context, cmd ReserveCommand) (*domain.Rese
 	return r, nil
 }
 
-// Commit is called when the order is packed: the reserved items leave the shelf.
+// Commit is called when the order is packed: the picked items leave the shelf and any
+// short-picked rest goes back on sale. picked may be empty: then everything reserved leaves.
 // Idempotent: committing an already committed reservation returns it unchanged.
-func (s *Service) Commit(ctx context.Context, orderID uuid.UUID) (*domain.Reservation, error) {
+func (s *Service) Commit(ctx context.Context, orderID uuid.UUID, picked []domain.ReservationLine) (*domain.Reservation, error) {
 	r, err := s.repo.FindReservationByOrder(ctx, orderID)
 	if err != nil {
 		return nil, err
@@ -75,7 +76,7 @@ func (s *Service) Commit(ctx context.Context, orderID uuid.UUID) (*domain.Reserv
 		return r, nil
 	}
 	now := s.now()
-	if err := r.Commit(now); err != nil {
+	if err := r.CommitPicked(picked, now); err != nil {
 		return nil, err
 	}
 	if err := s.repo.SaveCommitted(ctx, r, now); err != nil {

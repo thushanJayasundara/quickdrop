@@ -139,6 +139,23 @@ func (r *Repository) SaveCommitted(ctx context.Context, res *domain.Reservation,
 				return err
 			}
 		}
+		// Short picks: what was reserved but not picked goes back on sale, same transaction.
+		for _, l := range sortedLines(res.Returned) {
+			tag, err := tx.Exec(ctx,
+				`UPDATE stock_items
+				    SET reserved = reserved - $3, version = version + 1, updated_at = now()
+				  WHERE store_id = $1 AND product_id = $2 AND reserved >= $3`,
+				res.StoreID, l.ProductID, l.Quantity)
+			if err != nil {
+				return fmt.Errorf("return %s: %w", l.ProductID, err)
+			}
+			if tag.RowsAffected() == 0 {
+				return fmt.Errorf("product %s: %w", l.ProductID, domain.ErrReservedExceeded)
+			}
+			if err := insertEvent(ctx, tx, "StockReleased", res.StoreID, l.ProductID, l.Quantity, res.OrderID, at); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 }

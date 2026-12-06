@@ -88,6 +88,11 @@ func (r *Repository) SaveCommitted(_ context.Context, res *domain.Reservation, a
 		m, _ := domain.NewMovement(res.StoreID, l.ProductID, -l.Quantity, domain.ReasonSale, res.OrderID, at)
 		r.Movements = append(r.Movements, m)
 	}
+	for _, l := range res.Returned { // short picks go back on sale
+		if err := r.stock[key{res.StoreID, l.ProductID}].Release(l.Quantity); err != nil {
+			return err
+		}
+	}
 	stored.Status = res.Status
 	return nil
 }

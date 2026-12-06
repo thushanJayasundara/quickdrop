@@ -35,7 +35,8 @@ type StockRepository interface {
 	FindReservationByOrder(ctx context.Context, orderID uuid.UUID) (*domain.Reservation, error)
 
 	// SaveCommitted stores a reservation the domain just moved PENDING -> COMMITTED:
-	// items leave the shelf (oldest lots first), ledger rows are written.
+	// r.Lines leave the shelf (oldest lots first, ledger rows written) and r.Returned
+	// goes back on sale, all in one transaction.
 	// Returns ErrConflict if the stored reservation is no longer PENDING.
 	SaveCommitted(ctx context.Context, r *domain.Reservation, at time.Time) error
 

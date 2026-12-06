@@ -15,6 +15,8 @@ var (
 	ErrDuplicateProduct   = errors.New("a product can appear only once in a reservation")
 	ErrReservationNotOpen = errors.New("reservation is not pending")
 	ErrReservationExpired = errors.New("reservation has expired")
+	ErrNotReserved        = errors.New("product is not in this reservation")
+	ErrPickedTooMany      = errors.New("picked more than was reserved")
 	ErrInvalidExpiry      = errors.New("a lot needs an expiry date")
 	ErrUnknownReason      = errors.New("unknown movement reason")
 )
