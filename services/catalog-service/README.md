@@ -32,13 +32,47 @@ markdown −30 % (lot near expiry) → 1.74 € ─┘
 lot. A real store prints a markdown label on the item instead. Good enough to show the loop
 inventory → `LotNearExpiry` → catalog → `PriceChanged`.
 
+## Use cases and storage (C2)
+
+```
+ buyer / Kafka / scheduler
+          │
+   CatalogService (application, plain Kotlin)
+          │  load StorePrice → domain decides → save
+          ▼
+ ONE transaction per shelf price:
+   store_prices (version check) + store_markdowns + price_history + outbox
+```
+
+| Use case | Notes |
+|---|---|
+| `createProduct`, `product`, `products` | SKU unique (database index → `DuplicateSkuException`) |
+| `setBasePrice` | first price creates the shelf price; a buyer who loses a race gets `ConcurrentChangeException` (409), no retry |
+| `createCampaign` | saves the campaign, then reprices every store that sells the product (one transaction per store) |
+| `applyMarkdown(LotNearExpiry)` | rule lookup by category; ignored if no rule / expired lot / store does not sell it; retried up to 3 times on a lost race |
+| `reprice`, `repriceProduct` | for the C3 scheduler: campaign start/end, markdown expiry |
+| `price`, `prices`, `history` | `prices` leaves out unknown products (for gRPC `GetPrices`); a campaign price gets the EU `wasPrice` |
+| markdown rules | list, upsert, delete; categories are stored lowercase |
+
+Tables (Flyway `V1__init.sql`): `products`, `store_prices` (+ `version`), `store_markdowns`, `campaigns`
+(CHECK: exactly one of percent / fixed price), `markdown_rules`, `price_history` (append-only),
+`outbox` (with `seq` from the start), `processed_events` (for C3).
+
+`PriceChanged` goes to the outbox only when the **selling** price moves, keyed `storeId:productId`:
+
+```json
+{ "storeId": "…", "productId": "…", "oldPriceCents": 249, "newPriceCents": 174,
+  "basePriceCents": 249, "source": "MARKDOWN", "label": "markdown −30 % (near expiry)",
+  "changedAt": "2026-12-06T10:00:00Z" }
+```
+
 ## Build plan
 
 | Step | What | Status |
 |---|---|---|
 | C1 | Domain: money, products, campaigns, markdown policy, store price, reference price + unit tests | done |
-| C2 | Use cases, Postgres (JDBC + Flyway), price history, outbox for `PriceChanged`, Testcontainers | next |
-| C3 | Kafka consumer for `LotNearExpiry` (idempotent, DLQ); repricing scheduler for campaign start/end and markdown expiry; inventory-service starts emitting `LotNearExpiry` | |
+| C2 | Use cases, Postgres (JDBC + Flyway), price history, outbox for `PriceChanged`, Testcontainers | done |
+| C3 | Outbox relay to `catalog.prices`; Kafka consumer for `LotNearExpiry` (idempotent, DLQ); repricing scheduler for campaign start/end and markdown expiry; inventory-service starts emitting `LotNearExpiry` | next |
 | C4 | gRPC `GetPrices` server (JWT checked), Ktor REST API for buyers (prices, campaigns, rules) | |
 | C5 | Metrics, Dockerfile, CI, compose entry, Prometheus job, `requests.http` demo | |
 
@@ -49,5 +83,5 @@ Gradle must run on Java 21 (the Kotlin 2.1 plugin cannot read the version string
 ```bash
 export JAVA_HOME=$(/usr/libexec/java_home -v 21)   # macOS, once per terminal
 ./gradlew test               # unit tests, no Docker
-./gradlew check              # + integration tests (from C2, Docker needed)
+./gradlew check              # + integration tests (Testcontainers, Docker needed)
 ```

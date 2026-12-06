@@ -20,12 +20,26 @@ repositories {
 }
 
 dependencies {
-    // C1 is the pure domain: no framework, no database, nothing to add yet.
+    // persistence (C2): plain JDBC + connection pool + migrations, same versions as replenishment
+    implementation("org.postgresql:postgresql:42.7.5")
+    implementation("com.zaxxer:HikariCP:6.2.1")
+    implementation("org.flywaydb:flyway-core:11.1.0")
+    implementation("org.flywaydb:flyway-database-postgresql:11.1.0")
+
+    // event payloads are built with buildJsonObject: no serialization compiler plugin needed yet
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.0")
+
+    implementation("org.slf4j:slf4j-api:2.0.16")
+    runtimeOnly("ch.qos.logback:logback-classic:1.5.16")
 
     testImplementation(kotlin("test"))
     testImplementation(platform("org.junit:junit-bom:5.11.4"))
     testImplementation("org.junit.jupiter:junit-jupiter-params")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    // 1.21.x works with Docker Engine 29 (1.20.x does not, see user-service)
+    testImplementation(platform("org.testcontainers:testcontainers-bom:1.21.4"))
+    testImplementation("org.testcontainers:postgresql")
+    testImplementation("org.testcontainers:junit-jupiter")
 }
 
 // Unit tests (fast, no Docker) and integration tests (*IT, real Postgres and Kafka in Docker)
