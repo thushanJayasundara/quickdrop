@@ -14,6 +14,7 @@ import com.quickdrop.catalog.adapter.out.persistence.PostgresCatalogRepository
 import com.quickdrop.catalog.application.CatalogService
 import com.quickdrop.catalog.application.PriceEvents
 import com.quickdrop.catalog.config.Config
+import com.quickdrop.catalog.telemetry.Metrics
 import io.grpc.Grpc
 import io.grpc.InsecureServerCredentials
 import io.grpc.ServerInterceptors
@@ -38,6 +39,7 @@ fun main() {
     val log = LoggerFactory.getLogger("com.quickdrop.catalog.Main")
     val cfg = Config.fromEnv()
     val clock = Clock.systemUTC()
+    val metrics = Metrics()
 
     // --- outbound adapters ---
     val db = try {
@@ -58,19 +60,29 @@ fun main() {
     val health = HealthStatusManager() // standard gRPC health check, no token needed
     @Suppress("DEPRECATION") // v1alpha reflection is what grpcurl and IntelliJ still use
     val grpcServer = Grpc.newServerBuilderForPort(cfg.grpcPort, InsecureServerCredentials.create())
-        .addService(ServerInterceptors.intercept(CatalogGrpcService(service), JwtServerInterceptor(tokenVerifier)))
+        // The LAST interceptor runs first: metrics wraps the token check, so rejected calls are counted too.
+        .addService(ServerInterceptors.intercept(CatalogGrpcService(service), JwtServerInterceptor(tokenVerifier), metrics.grpcInterceptor()))
         .addService(health.healthService)
         .addService(ProtoReflectionService.newInstance())
         .build()
 
     val http = embeddedServer(Netty, port = cfg.httpPort) {
-        catalogApi(service, { verifier(tokenVerifier) })
+        catalogApi(service, { verifier(tokenVerifier) }, metrics.registry)
     }
 
     val handler = InventoryEventHandler(service)
-    val consumer = KafkaEventConsumer(ConsumerSettings(bootstrapServers = cfg.kafkaBootstrap), handle = { handler.handle(it) })
-    val repricing = RepricingJob(service, clock, cfg.repricingInterval)
-    val relay = OutboxRelay(db, OutboxRelay.producer(cfg.kafkaBootstrap), topics = mapOf(PriceEvents.AGGREGATE to "catalog.prices"))
+    val consumer = KafkaEventConsumer(
+        ConsumerSettings(bootstrapServers = cfg.kafkaBootstrap),
+        handle = { metrics.inventoryEvent(handler.handle(it).name) },
+        onDeadLetter = metrics::deadLetter,
+    )
+    val repricing = RepricingJob(service, clock, cfg.repricingInterval, onRepriced = metrics::repriced)
+    val relay = OutboxRelay(
+        db, OutboxRelay.producer(cfg.kafkaBootstrap),
+        topics = mapOf(PriceEvents.AGGREGATE to "catalog.prices"),
+        onPublished = metrics::priceEvent,
+        onFailure = metrics::outboxFailure,
+    )
 
     // Ports first: if one is taken, stop now instead of running as a half-dead process.
     try {

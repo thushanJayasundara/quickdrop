@@ -132,6 +132,26 @@ Health (`grpc.health.v1`) and reflection need no token.
 Status codes: 400 bad input, 401 no/invalid token, 403 wrong role, 404 not found,
 409 lost race or duplicate SKU, 422 business rule (zero price, > 90 % off, ends before it starts).
 
+## Run, demo and watch (C5)
+
+```bash
+# everything in Docker
+docker compose -f infra/docker-compose.yml --profile apps up -d --build catalog-service
+# or locally (infra up), with Java 21
+export JAVA_HOME=$(/usr/libexec/java_home -v 21) && ./gradlew run
+```
+
+- **Demo:** `requests.http`, top to bottom. The milk markdown appears about 15 s after the delivery
+  (inventory's `NEAR_EXPIRY_INTERVAL` is 15s in compose). Step 14 calls gRPC `GetPrices`.
+- **Metrics** (`GET /metrics`, Prometheus job `catalog-service`, Grafana row "Catalog"):
+  `catalog_inventory_events_total{outcome}`, `catalog_price_events_total`, `catalog_repriced_total`,
+  `catalog_dead_letters_total`, `catalog_outbox_publish_failures_total`,
+  `catalog_grpc_server_seconds{method,code}` (rejected calls too), `ktor_http_server_requests_seconds{route}`.
+- **Seed** (`V2__demo_data.sql`): milk `2222…` at 2.49 € in Vantaa-1 `1111…`, dairy rules −30 % / −50 %.
+- **Kafka topics:** auto-create is off; `infra/kafka/create-topics.sh` also creates
+  `inventory.stock.catalog-service.dlq`. On an existing setup run `docker compose -f infra/docker-compose.yml up kafka-init` once.
+- **CI:** `.github/workflows/catalog-service.yml` (path filter), runs `./gradlew check` and builds the image.
+
 ## Build plan
 
 | Step | What | Status |
@@ -140,7 +160,7 @@ Status codes: 400 bad input, 401 no/invalid token, 403 wrong role, 404 not found
 | C2 | Use cases, Postgres (JDBC + Flyway), price history, outbox for `PriceChanged`, Testcontainers | done |
 | C3 | Outbox relay to `catalog.prices`; Kafka consumer for `LotNearExpiry` (idempotent, DLQ); repricing scheduler for campaign start/end and markdown expiry; inventory-service starts emitting `LotNearExpiry` | done |
 | C4 | gRPC `GetPrices` server (JWT checked), Ktor REST API for buyers (prices, campaigns, rules) | done |
-| C5 | Metrics, Dockerfile, CI, compose entry, Prometheus job, `requests.http` demo | next |
+| C5 | Metrics, Dockerfile, CI, compose entry, Prometheus job, `requests.http` demo | done |
 
 ## Run the tests
 

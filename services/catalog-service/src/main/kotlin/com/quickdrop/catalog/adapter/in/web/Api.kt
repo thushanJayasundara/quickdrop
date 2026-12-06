@@ -26,13 +26,13 @@ import io.ktor.server.auth.jwt.JWTAuthenticationProvider
 import io.ktor.server.auth.jwt.JWTPrincipal
 import io.ktor.server.auth.jwt.jwt
 import io.ktor.server.auth.principal
+import io.ktor.server.metrics.micrometer.MicrometerMetrics
 import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.request.receive
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
-import io.ktor.server.routing.Route
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
@@ -41,6 +41,8 @@ import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import io.micrometer.core.instrument.distribution.DistributionStatisticConfig
+import io.micrometer.prometheusmetrics.PrometheusMeterRegistry
 import kotlinx.serialization.json.Json
 import org.slf4j.LoggerFactory
 import java.time.Instant
@@ -66,8 +68,18 @@ class ForbiddenException(message: String) : RuntimeException(message)
 fun Application.catalogApi(
     service: CatalogService,
     configureJwt: JWTAuthenticationProvider.Config.() -> Unit,
-    extraRoutes: Route.() -> Unit = {}, // C5 adds /metrics here
+    registry: PrometheusMeterRegistry? = null, // null in tests: no metrics
 ) {
+    if (registry != null) {
+        // Times every request, tagged with the route TEMPLATE (/products/{productId}), not the id,
+        // so the number of time series stays small. Also adds JVM memory, GC and thread metrics.
+        install(MicrometerMetrics) {
+            this.registry = registry
+            // Histogram buckets, so Prometheus can compute p95 per route (histogram_quantile).
+            distributionStatisticConfig = DistributionStatisticConfig.Builder().percentilesHistogram(true).build()
+        }
+    }
+
     install(ContentNegotiation) {
         json(Json { ignoreUnknownKeys = true; explicitNulls = false })
     }
@@ -103,7 +115,9 @@ fun Application.catalogApi(
 
     routing {
         get("/healthz") { call.respond(mapOf("status" to "UP")) } // public: Docker and Kubernetes call it
-        extraRoutes()
+        if (registry != null) {
+            get("/metrics") { call.respondText(registry.scrape()) } // public: Prometheus scrapes it
+        }
 
         authenticate("keycloak") {
             route("/api/catalog") {

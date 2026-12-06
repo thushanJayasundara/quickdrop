@@ -1,0 +1,157 @@
+### catalog-service: the markdown loop end to end, a campaign with the EU "was" price, and gRPC.
+### Needs: infra up (kafka-init ran: it creates our DLQ topic), inventory on :8088 with
+### NEAR_EXPIRY_INTERVAL=15s (compose sets it), catalog on :8086/:9086 (./gradlew run).
+### Store Vantaa-1 = 11111111-1111-1111-1111-111111111111, milk = 22222222-2222-2222-2222-222222222222
+### Seed (V2): milk 2.49 € in Vantaa-1; dairy rules: ≤ 2 days → −30 %, last day → −50 %.
+
+### 1. Log in as admin (buyer)
+POST http://localhost:8081/realms/quickdrop/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=password&client_id=quickdrop-dev-cli&username=admin@quickdrop.dev&password=password
+
+> {% client.global.set("adminToken", response.body.access_token);
+    client.test("admin login", () => client.assert(response.status === 200)); %}
+
+### 2. Log in as a customer
+POST http://localhost:8081/realms/quickdrop/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=password&client_id=quickdrop-dev-cli&username=customer@quickdrop.dev&password=password
+
+> {% client.global.set("customerToken", response.body.access_token);
+    client.test("customer login", () => client.assert(response.status === 200)); %}
+
+### 3. Milk today: 2.49 €, the regular price (a customer may read prices)
+GET http://localhost:8086/api/catalog/stores/11111111-1111-1111-1111-111111111111/products/22222222-2222-2222-2222-222222222222/price
+Authorization: Bearer {{customerToken}}
+
+> {% client.test("milk has a price", () => client.assert(response.status === 200 && response.body.name === "Milk 1 l")); %}
+
+### 4. The markdown rules for dairy
+GET http://localhost:8086/api/catalog/markdown-rules
+Authorization: Bearer {{adminToken}}
+
+> {% client.test("dairy rules", () => client.assert(response.status === 200 && response.body.some(r => r.category === "dairy"))); %}
+
+### 5. A tray of milk arrives that expires TOMORROW (inventory). Its near-expiry job notices it
+###    within 15 s → LotNearExpiry on inventory.stock → catalog applies −30 % → PriceChanged.
+< {% const d = new Date(Date.now() + 24 * 3600 * 1000);
+     request.variables.set("tomorrow", d.toISOString().slice(0, 10)); %}
+POST http://localhost:8088/api/inventory/stores/11111111-1111-1111-1111-111111111111/deliveries
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "productId": "22222222-2222-2222-2222-222222222222", "quantity": 6, "expiresOn": "{{tomorrow}}" }
+
+> {% client.test("delivery received", () => client.assert(response.status === 204)); %}
+
+### 6. About 15 s later: 1.74 €, MARKDOWN (run again if it still says BASE)
+GET http://localhost:8086/api/catalog/stores/11111111-1111-1111-1111-111111111111/products/22222222-2222-2222-2222-222222222222/price
+Authorization: Bearer {{customerToken}}
+
+> {% client.test("marked down", () => client.assert(response.body.source === "MARKDOWN" && response.body.priceCents === 174)); %}
+
+### 7. Price history, newest first: why did milk cost 1.74 today?
+GET http://localhost:8086/api/catalog/stores/11111111-1111-1111-1111-111111111111/products/22222222-2222-2222-2222-222222222222/price/history
+Authorization: Bearer {{adminToken}}
+
+> {% client.test("history has the markdown", () => client.assert(response.body[0].source === "MARKDOWN")); %}
+
+### 8. A buyer starts a −20 % campaign on milk now. 1.99 > 1.74: the markdown still wins,
+###    because the lowest price wins and discounts never stack (stacked would be 1.39).
+< {% request.variables.set("now", new Date().toISOString());
+     request.variables.set("in2days", new Date(Date.now() + 2 * 24 * 3600 * 1000).toISOString()); %}
+POST http://localhost:8086/api/catalog/campaigns
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "name": "Milk week", "productId": "22222222-2222-2222-2222-222222222222", "percentOff": 20,
+  "startsAt": "{{now}}", "endsAt": "{{in2days}}" }
+
+> {% client.test("campaign created", () => client.assert(response.status === 201)); %}
+
+### 9. Still 1.74 €, MARKDOWN
+GET http://localhost:8086/api/catalog/stores/11111111-1111-1111-1111-111111111111/products/22222222-2222-2222-2222-222222222222/price
+Authorization: Bearer {{customerToken}}
+
+> {% client.test("no stacking", () => client.assert(response.body.priceCents === 174)); %}
+
+### 10. A new product for the EU "was" price: bread at 3.00 € ...
+POST http://localhost:8086/api/catalog/products
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "sku": "BREAD-{{$timestamp}}", "name": "Rye bread", "category": "bakery", "shelfLifeDays": 4 }
+
+> {% client.global.set("breadId", response.body.id);
+    client.test("product created", () => client.assert(response.status === 201)); %}
+
+### 11. ... priced in Vantaa-1
+PUT http://localhost:8086/api/catalog/stores/11111111-1111-1111-1111-111111111111/products/{{breadId}}/price
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "basePriceCents": 300 }
+
+> {% client.test("priced", () => client.assert(response.status === 200 && response.body.priceCents === 300)); %}
+
+### 12. ... on sale: −20 %
+< {% request.variables.set("now", new Date().toISOString());
+     request.variables.set("in2days", new Date(Date.now() + 2 * 24 * 3600 * 1000).toISOString()); %}
+POST http://localhost:8086/api/catalog/campaigns
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "name": "Bread days", "productId": "{{breadId}}", "percentOff": 20, "startsAt": "{{now}}", "endsAt": "{{in2days}}" }
+
+> {% client.test("campaign created", () => client.assert(response.status === 201)); %}
+
+### 13. 2.40 €, "was 3.00": the lowest price of the 30 days before the sale (EU Omnibus rule)
+GET http://localhost:8086/api/catalog/stores/11111111-1111-1111-1111-111111111111/products/{{breadId}}/price
+Authorization: Bearer {{customerToken}}
+
+> {% client.test("was price", () => client.assert(response.body.priceCents === 240 && response.body.wasPriceCents === 300)); %}
+
+### 14. gRPC, as fulfillment will call it (IntelliJ finds the method by server reflection).
+###     Terminal alternative:
+###     grpcurl -plaintext -H "authorization: Bearer $TOKEN" -d '{"store_id":"11111111-1111-1111-1111-111111111111","product_ids":["22222222-2222-2222-2222-222222222222"]}' localhost:9086 catalog.v1.CatalogService/GetPrices
+GRPC localhost:9086/catalog.v1.CatalogService/GetPrices
+Authorization: Bearer {{customerToken}}
+
+{
+  "store_id": "11111111-1111-1111-1111-111111111111",
+  "product_ids": ["22222222-2222-2222-2222-222222222222", "{{breadId}}"]
+}
+
+### --- should fail ---
+
+### No token → 401
+GET http://localhost:8086/api/catalog/products
+
+> {% client.test("401", () => client.assert(response.status === 401)); %}
+
+### A customer may not change prices → 403
+PUT http://localhost:8086/api/catalog/stores/11111111-1111-1111-1111-111111111111/products/22222222-2222-2222-2222-222222222222/price
+Authorization: Bearer {{customerToken}}
+Content-Type: application/json
+
+{ "basePriceCents": 1 }
+
+> {% client.test("403", () => client.assert(response.status === 403)); %}
+
+### 95 % off is refused by the domain → 422
+POST http://localhost:8086/api/catalog/campaigns
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "name": "Typo", "productId": "22222222-2222-2222-2222-222222222222", "percentOff": 95,
+  "startsAt": "2026-12-06T00:00:00Z", "endsAt": "2026-12-07T00:00:00Z" }
+
+> {% client.test("422", () => client.assert(response.status === 422)); %}
+
+### Not a UUID → 400
+GET http://localhost:8086/api/catalog/products/abc
+Authorization: Bearer {{adminToken}}
+
+> {% client.test("400", () => client.assert(response.status === 400)); %}

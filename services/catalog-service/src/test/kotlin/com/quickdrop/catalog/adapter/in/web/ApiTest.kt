@@ -146,4 +146,14 @@ class ApiTest {
         assertEquals(HttpStatusCode.UnprocessableEntity, send("POST", "/api/catalog/campaigns", admin,
             """{"name":"x","productId":"$milk","percentOff":10,"startsAt":"2026-12-07T00:00:00Z","endsAt":"2026-12-06T00:00:00Z"}""").status)
     }
+
+    @Test
+    fun `metrics are public and show request timings by route template`() = testApplication {
+        val registry = io.micrometer.prometheusmetrics.PrometheusMeterRegistry(io.micrometer.prometheusmetrics.PrometheusConfig.DEFAULT)
+        application { catalogApi(service, { verifier(TestTokens.verifier) }, registry) }
+        send("GET", "/api/catalog/products/${UUID.randomUUID()}", customer)
+        val scrape = send("GET", "/metrics", token = null)
+        assertEquals(HttpStatusCode.OK, scrape.status)
+        assertTrue(scrape.bodyAsText().contains("/api/catalog/products/{productId}"), "route template, not the id")
+    }
 }

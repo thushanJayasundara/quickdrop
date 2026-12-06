@@ -24,5 +24,12 @@ for topic in "${TOPICS[@]}"; do
   done
 done
 
+# A DLQ per consumer GROUP when several groups read one topic, so their poison never mixes.
+for name in inventory.stock.catalog-service.dlq; do
+  /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$BOOTSTRAP" \
+    --create --if-not-exists --topic "$name" \
+    --partitions "$PARTITIONS" --replication-factor 1
+done
+
 echo "Topics ready:"
 /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$BOOTSTRAP" --list

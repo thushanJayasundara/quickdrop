@@ -9,6 +9,7 @@ import com.quickdrop.catalog.domain.Discount
 import com.quickdrop.catalog.grpc.v1.CatalogServiceGrpc
 import com.quickdrop.catalog.grpc.v1.GetPricesRequest
 import com.quickdrop.catalog.grpc.v1.PriceSource
+import com.quickdrop.catalog.telemetry.Metrics
 import io.grpc.ManagedChannel
 import io.grpc.Metadata
 import io.grpc.Server
@@ -35,6 +36,7 @@ class CatalogGrpcServiceTest {
     private val repo = InMemoryCatalog()
     private val service = CatalogService(repo, repo, repo, repo, repo, clock)
     private val store = UUID.randomUUID()
+    private val metrics = Metrics()
     private lateinit var server: Server
     private lateinit var channel: ManagedChannel
 
@@ -42,7 +44,7 @@ class CatalogGrpcServiceTest {
     fun start() {
         val name = InProcessServerBuilder.generateName()
         server = InProcessServerBuilder.forName(name).directExecutor()
-            .addService(ServerInterceptors.intercept(CatalogGrpcService(service), JwtServerInterceptor(TestTokens.verifier)))
+            .addService(ServerInterceptors.intercept(CatalogGrpcService(service), JwtServerInterceptor(TestTokens.verifier), metrics.grpcInterceptor()))
             .build().start()
         channel = InProcessChannelBuilder.forName(name).directExecutor().build()
     }
@@ -104,5 +106,14 @@ class CatalogGrpcServiceTest {
         assertEquals(Status.Code.INVALID_ARGUMENT, statusOf { stub().getPrices(request("not-a-uuid")) })
         val tooMany = (1..CatalogService.MAX_BATCH + 1).map { UUID.randomUUID() }.toTypedArray()
         assertEquals(Status.Code.INVALID_ARGUMENT, statusOf { stub().getPrices(request(*tooMany)) })
+    }
+
+    @Test
+    fun `every call is timed by method and code, rejected ones too`() {
+        stub().getPrices(request())
+        runCatching { stub(token = null).getPrices(request()) }
+        val scrape = metrics.registry.scrape()
+        assertTrue(scrape.contains("""catalog_grpc_server_seconds_count{code="OK",method="GetPrices"} 1"""), scrape)
+        assertTrue(scrape.contains("""catalog_grpc_server_seconds_count{code="UNAUTHENTICATED",method="GetPrices"} 1"""), scrape)
     }
 }
