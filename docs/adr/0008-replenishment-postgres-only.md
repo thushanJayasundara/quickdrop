@@ -17,7 +17,13 @@ is created twice.
 ## Decision
 
 Use one Postgres database (`replenishment_db`) for processed events, daily sales, policies,
-purchase orders and the outbox. All writes for one event happen in **one transaction**.
+purchase orders and the outbox.
+
+- Handling a sale event is **one transaction**: save the eventId + add to the day's sales.
+- Creating a suggestion is a second transaction (purchase order + its outbox row). It runs after
+  the gRPC call to inventory, because a transaction must never stay open while waiting on the
+  network. A partial unique index (`one SUGGESTED order per store and product`) makes sure that
+  two parallel checks can never create two suggestions.
 
 ## Consequences
 
