@@ -149,7 +149,7 @@ Restaurant order states: `PLACED → ACCEPTED → COURIER_ASSIGNED → PICKED_UP
 
 ### Replenishment loop
 
-1. replenishment consumes `StockCommitted` and adds it to `daily_sales` (MongoDB).
+1. replenishment consumes `StockCommitted` and adds it to `daily_sales` (Postgres, see ADR 0008).
 2. Forecast job (scheduled or button): moving average / simple exponential smoothing.
 3. Reorder point = average daily demand × lead time + safety stock.
 4. If on hand + on order ≤ reorder point → purchase order rounded up to the vendor pack size → `PurchaseOrderCreated`.
@@ -204,7 +204,7 @@ WHERE store_id = :store AND product_id = :product AND on_hand - reserved >= :qty
 
 `products` (id, sku, name, category, shelf_life_days) · `store_prices` (store_id, product_id, base_price_cents, current_price_cents) · `markdown_rules` (category, days_before_expiry, discount_pct)
 
-### replenishment_db + MongoDB (replenishment-service)
+### replenishment_db (replenishment-service)
 
 Postgres: `vendors` · `vendor_products` (vendor_id, product_id, cost_cents, lead_time_days, pack_size) · `reorder_params` (store_id, product_id, safety_stock) · `purchase_orders` · `purchase_order_lines`
 

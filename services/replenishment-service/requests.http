@@ -24,7 +24,7 @@ PUT http://localhost:8087/api/replenishment/stores/11111111-1111-1111-1111-11111
 Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
-{ "leadTimeDays": 10, "reviewPeriodDays": 1, "serviceLevelZ": 1.65, "packSize": 12, "minOrderPacks": 1 }
+{ "leadTimeDays": 60, "reviewPeriodDays": 1, "serviceLevelZ": 1.65, "packSize": 12, "minOrderPacks": 1 }
 
 > {% client.test("policy changed", () => client.assert(response.status === 200)); %}
 
@@ -89,3 +89,7 @@ Content-Type: application/json
 { "leadTimeDays": -1 }
 
 > {% client.test("422", () => client.assert(response.status === 422)); %}
+
+### Prometheus metrics (public): replenishment_stock_events_total, replenishment_purchase_order_events_total,
+### replenishment_dead_letters_total, ktor_http_server_requests_seconds, jvm_memory_used_bytes ...
+GET http://localhost:8087/metrics

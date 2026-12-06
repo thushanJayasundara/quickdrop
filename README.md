@@ -54,7 +54,7 @@ Full details: [docs/architecture.md](docs/architecture.md) and the decision reco
 | venue-service | Kotlin · Ktor | 8084 | Postgres `venue_db` | planned |
 | order-service | Kotlin · Ktor | 8085 | Postgres `order_db` | planned |
 | catalog-service | Kotlin · Ktor | 8086 / gRPC 9086 | Postgres `catalog_db` | planned |
-| replenishment-service | Kotlin · Ktor | 8087 | Postgres `replenishment_db` + MongoDB | planned |
+| replenishment-service | Kotlin · Ktor | 8087 | Postgres `replenishment_db` | **built** |
 | inventory-service | Go | 8088 / gRPC 9088 | Postgres `inventory_db` | **built** |
 | fulfillment-service | Go | 8089 | Postgres `fulfillment_db` | **built** |
 | courier-service | Go | 8090 | Postgres `courier_db` + Redis GEO | planned |
@@ -115,7 +115,7 @@ GitHub Actions runs each service's tests only when that service's folder changes
 - [x] **inventory-service** (Go): stock, atomic reservations, FEFO lots, ledger, gRPC + REST, outbox → Kafka, timeout job, JWT, metrics
 - [x] **fulfillment-service** (Go): orders, pick lists in walking order, short picks, packing; gRPC client to inventory (deadlines, retries), optimistic locking, outbox → Kafka, JWT, metrics
 - [ ] catalog-service (Kotlin): products, prices, markdowns
-- [ ] replenishment-service (Kotlin): forecasts, reorder points, purchase orders
+- [x] **replenishment-service** (Kotlin): forecasting, safety stock, reorder points, purchase orders; Kafka consumer (idempotent, DLQ), gRPC with a service account, Ktor REST, outbox → Kafka, metrics
 - [ ] courier-service (Go): live locations, nearest-courier dispatch
 - [ ] venue-service + order-service (Kotlin): restaurant delivery
 - [ ] notification-service (Java): live updates to the browser

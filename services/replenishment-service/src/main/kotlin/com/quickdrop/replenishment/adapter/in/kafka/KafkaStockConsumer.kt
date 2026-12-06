@@ -40,6 +40,8 @@ class KafkaStockConsumer(
     /** Test hook; production creates real clients from [settings]. */
     private val consumer: KafkaConsumer<String, String> = defaultConsumer(settings),
     private val dlq: KafkaProducer<String, String> = defaultProducer(settings),
+    /** Called for every message parked in the DLQ (metrics). */
+    private val onDeadLetter: () -> Unit = {},
 ) : AutoCloseable {
     private val log = LoggerFactory.getLogger(javaClass)
     private val running = AtomicBoolean(true)
@@ -109,6 +111,7 @@ class KafkaStockConsumer(
             .add("dlq.original", "${record.topic()}-${record.partition()}@${record.offset()}".toByteArray())
             .add("dlq.attempts", attempts.toString().toByteArray())
         dlq.send(out).get() // wait: the offset is committed only once the message is safe in the DLQ
+        onDeadLetter()
     }
 
     companion object {

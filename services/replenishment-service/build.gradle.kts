@@ -57,6 +57,10 @@ dependencies {
     implementation("com.auth0:java-jwt:4.4.0")   // token parsing (also used by Ktor's auth-jwt)
     implementation("com.auth0:jwks-rsa:0.22.1")  // downloads and caches Keycloak's public keys
 
+    // metrics: Micrometer (like Spring Boot) with a Prometheus registry, HTTP timings from Ktor
+    implementation("io.ktor:ktor-server-metrics-micrometer:$ktorVersion")
+    implementation("io.micrometer:micrometer-registry-prometheus:1.14.5")
+
     implementation("org.slf4j:slf4j-api:2.0.16")
     runtimeOnly("ch.qos.logback:logback-classic:1.5.16")
 

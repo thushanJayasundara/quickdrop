@@ -7,10 +7,13 @@ import com.quickdrop.replenishment.adapter.`in`.kafka.StockEventHandler
 import com.quickdrop.replenishment.adapter.`in`.web.replenishmentApi
 import com.quickdrop.replenishment.adapter.out.inventory.ClientCredentialsTokens
 import com.quickdrop.replenishment.adapter.out.inventory.InventoryStockLevels
+import com.quickdrop.replenishment.adapter.out.messaging.OutboxRelay
 import com.quickdrop.replenishment.adapter.out.persistence.Database
 import com.quickdrop.replenishment.adapter.out.persistence.PostgresReplenishmentRepository
+import com.quickdrop.replenishment.application.PurchaseOrderEvents
 import com.quickdrop.replenishment.application.ReplenishmentService
 import com.quickdrop.replenishment.config.Config
+import com.quickdrop.replenishment.telemetry.Metrics
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import org.slf4j.LoggerFactory
@@ -26,6 +29,7 @@ import kotlin.concurrent.thread
 fun main() {
     val log = LoggerFactory.getLogger("com.quickdrop.replenishment.Main")
     val cfg = Config.fromEnv()
+    val metrics = Metrics()
 
     // --- outbound adapters ---
     val db = Database.connect(cfg.databaseUrl, cfg.databaseUser, cfg.databasePassword)
@@ -40,15 +44,29 @@ fun main() {
 
     // --- inbound adapters ---
     val handler = StockEventHandler(service)
-    val consumer = KafkaStockConsumer(ConsumerSettings(bootstrapServers = cfg.kafkaBootstrap), { handler.handle(it) })
+    val settings = ConsumerSettings(bootstrapServers = cfg.kafkaBootstrap)
+    val consumer = KafkaStockConsumer(
+        settings,
+        handle = { metrics.stockEvent(handler.handle(it).name) },
+        onDeadLetter = metrics::deadLetter,
+    )
     val consumerThread = thread(name = "kafka-inventory-stock") { consumer.run() }
+
+    // --- background worker: purchase order events from the outbox table to Kafka ---
+    val relay = OutboxRelay(
+        db, OutboxRelay.producer(cfg.kafkaBootstrap),
+        topics = mapOf(PurchaseOrderEvents.AGGREGATE to "replenishment.purchase-orders"),
+        onPublished = metrics::purchaseOrderEvent,
+        onFailure = metrics::outboxFailure,
+    )
+    val relayThread = thread(name = "outbox-relay") { relay.run() }
 
     val jwks = JwkProviderBuilder(URI(cfg.jwksUrl).toURL())
         .cached(10, 24, TimeUnit.HOURS)     // keys are fetched once, not per request
         .rateLimited(10, 1, TimeUnit.MINUTES)
         .build()
     val server = embeddedServer(Netty, port = cfg.httpPort) {
-        replenishmentApi(service) {
+        replenishmentApi(service, metrics.registry) {
             verifier(jwks, cfg.expectedIssuer) { acceptLeeway(30) }
         }
     }
@@ -58,6 +76,8 @@ fun main() {
         log.info("shutting down")
         consumer.stop()
         consumerThread.join(10_000)
+        relay.stop()
+        relayThread.join(10_000)
         server.stop(1_000, 5_000)
         inventory.close()
         db.close()

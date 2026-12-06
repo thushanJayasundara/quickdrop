@@ -199,6 +199,28 @@ services:
     ports:
       - "8089:8089"   # REST + /metrics
 
+  replenishment-service:
+    profiles: ["apps"]
+    build: ../services/replenishment-service
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      keycloak:
+        condition: service_started
+      inventory-service:
+        condition: service_started
+    environment:
+      DATABASE_URL: jdbc:postgresql://postgres:5432/replenishment_db
+      KAFKA_BROKERS: kafka:9092
+      INVENTORY_GRPC_ADDR: inventory-service:9088
+      KEYCLOAK_URL: http://keycloak:8080            # token + JWKS over the internal network
+      EXPECTED_ISSUER: http://localhost:8081/realms/quickdrop
+      CLIENT_SECRET: ${REPLENISHMENT_CLIENT_SECRET:-replenishment-dev-secret}
+    ports:
+      - "8087:8087"   # REST + /metrics
+
 volumes:
   postgres-data:
   mongo-data:

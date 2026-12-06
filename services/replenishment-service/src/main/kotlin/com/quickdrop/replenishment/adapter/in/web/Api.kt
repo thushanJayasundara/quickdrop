@@ -20,6 +20,7 @@ import io.ktor.server.auth.jwt.JWTAuthenticationProvider
 import io.ktor.server.auth.jwt.JWTPrincipal
 import io.ktor.server.auth.jwt.jwt
 import io.ktor.server.auth.principal
+import io.ktor.server.metrics.micrometer.MicrometerMetrics
 import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.statuspages.StatusPages
@@ -33,6 +34,8 @@ import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import io.micrometer.core.instrument.distribution.DistributionStatisticConfig
+import io.micrometer.prometheusmetrics.PrometheusMeterRegistry
 import kotlinx.serialization.json.Json
 import org.slf4j.LoggerFactory
 import java.util.UUID
@@ -53,7 +56,22 @@ data class Caller(val subject: String, val roles: Set<String>)
  * The REST API for buyers and the store team. [configureJwt] decides how tokens are verified:
  * Keycloak's JWKS keys in production, a test key in tests.
  */
-fun Application.replenishmentApi(service: ReplenishmentService, configureJwt: JWTAuthenticationProvider.Config.() -> Unit) {
+fun Application.replenishmentApi(
+    service: ReplenishmentService,
+    registry: PrometheusMeterRegistry? = null, // null in tests: no metrics
+    configureJwt: JWTAuthenticationProvider.Config.() -> Unit,
+) {
+    if (registry != null) {
+        // Times every request, tagged with the route TEMPLATE (/purchase-orders/{id}), not the id,
+        // so the number of time series stays small. Also adds JVM memory, GC and thread metrics.
+        install(MicrometerMetrics) {
+            this.registry = registry
+            // Publish histogram buckets, so Prometheus can compute p95 per route (histogram_quantile).
+            // Micrometer leaves them off by default to keep the number of time series small.
+            distributionStatisticConfig = DistributionStatisticConfig.Builder().percentilesHistogram(true).build()
+        }
+    }
+
     install(ContentNegotiation) {
         json(Json { ignoreUnknownKeys = true; explicitNulls = false })
     }
@@ -92,6 +110,9 @@ fun Application.replenishmentApi(service: ReplenishmentService, configureJwt: JW
 
     routing {
         get("/healthz") { call.respond(mapOf("status" to "UP")) } // public: Docker and Kubernetes call it
+        if (registry != null) {
+            get("/metrics") { call.respondText(registry.scrape()) } // public: Prometheus scrapes it
+        }
 
         authenticate("keycloak") {
             route("/api/replenishment") {
