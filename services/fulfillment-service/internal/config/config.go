@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -16,6 +17,8 @@ type Config struct {
 	InventoryAddr    string        // inventory-service gRPC address
 	InventoryTimeout time.Duration // deadline per gRPC attempt
 	InventoryRetries int           // attempts per gRPC call, including the first
+	KafkaBrokers     []string
+	OutboxInterval   time.Duration // how often the outbox relay looks for new events
 	AuthEnabled      bool
 	JWKSURL          string // where to download Keycloak's public keys
 	ExpectedIssuer   string // the "iss" a valid token must carry
@@ -27,6 +30,7 @@ func Load() (Config, error) {
 	c := Config{
 		DatabaseURL:    env("DATABASE_URL", "postgres://quickdrop:quickdrop@localhost:5432/fulfillment_db?sslmode=disable"),
 		InventoryAddr:  env("INVENTORY_GRPC_ADDR", "localhost:9088"),
+		KafkaBrokers:   strings.Split(env("KAFKA_BROKERS", "localhost:29092"), ","),
 		AuthEnabled:    env("AUTH_ENABLED", "true") != "false",
 		JWKSURL:        env("JWKS_URL", "http://localhost:8081/realms/quickdrop/protocol/openid-connect/certs"),
 		ExpectedIssuer: env("EXPECTED_ISSUER", "http://localhost:8081/realms/quickdrop"),
@@ -38,6 +42,9 @@ func Load() (Config, error) {
 		return c, err
 	}
 	if c.InventoryRetries, err = envInt("INVENTORY_ATTEMPTS", 3); err != nil {
+		return c, err
+	}
+	if c.OutboxInterval, err = envDuration("OUTBOX_INTERVAL", time.Second); err != nil {
 		return c, err
 	}
 	return c, nil

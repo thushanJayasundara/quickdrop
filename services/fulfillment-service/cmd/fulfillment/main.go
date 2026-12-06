@@ -1,5 +1,6 @@
 // Command fulfillment runs the fulfillment-service: the REST API for customers and pickers,
-// on top of Postgres, calling inventory-service over gRPC.
+// on top of Postgres, calling inventory-service over gRPC and publishing order events to
+// Kafka through the transactional outbox.
 //
 // This file is the composition root: the only place that knows every concrete type.
 package main
@@ -16,15 +17,20 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"golang.org/x/sync/errgroup"
+	"google.golang.org/grpc"
 
 	"github.com/thushanJayasundara/quickdrop/services/fulfillment-service/internal/adapters/in/auth"
 	"github.com/thushanJayasundara/quickdrop/services/fulfillment-service/internal/adapters/in/httpapi"
 	"github.com/thushanJayasundara/quickdrop/services/fulfillment-service/internal/adapters/out/inventoryclient"
+	"github.com/thushanJayasundara/quickdrop/services/fulfillment-service/internal/adapters/out/kafka"
 	"github.com/thushanJayasundara/quickdrop/services/fulfillment-service/internal/adapters/out/postgres"
 	"github.com/thushanJayasundara/quickdrop/services/fulfillment-service/internal/app"
 	"github.com/thushanJayasundara/quickdrop/services/fulfillment-service/internal/config"
+	"github.com/thushanJayasundara/quickdrop/services/fulfillment-service/internal/outbox"
 	"github.com/thushanJayasundara/quickdrop/services/fulfillment-service/internal/requestctx"
+	"github.com/thushanJayasundara/quickdrop/services/fulfillment-service/internal/telemetry"
 )
 
 func main() {
@@ -63,11 +69,14 @@ func run(log *slog.Logger) error {
 	// Lazy connection: fulfillment starts even if inventory is still booting.
 	stock, err := inventoryclient.Dial(cfg.InventoryAddr, inventoryclient.Config{
 		Timeout: cfg.InventoryTimeout, Attempts: cfg.InventoryRetries,
-	})
+	}, grpc.WithChainUnaryInterceptor(telemetry.InventoryClientInterceptor()))
 	if err != nil {
 		return err
 	}
 	defer func() { _ = stock.Close() }()
+
+	publisher := kafka.NewPublisher(cfg.KafkaBrokers, map[string]string{app.AggregateOrder: "fulfillment.orders"})
+	defer func() { _ = publisher.Close() }()
 
 	// --- application core ---
 	svc := app.NewService(repo, stock, time.Now, log)
@@ -86,13 +95,23 @@ func run(log *slog.Logger) error {
 	}
 
 	// --- inbound adapter ---
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", promhttp.Handler()) // scraped by Prometheus
+	mux.Handle("/", httpapi.New(svc, log, guard))
 	httpServer := &http.Server{
 		Addr:              fmt.Sprintf(":%d", cfg.HTTPPort),
-		Handler:           httpapi.New(svc, log, guard),
+		Handler:           telemetry.HTTPMiddleware(mux),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
+	// --- background worker: order events from the outbox table to Kafka ---
+	relay := outbox.NewRelay(repo, telemetry.CountingPublisher{Next: publisher}, cfg.OutboxInterval, 100, log)
+
 	g, ctx := errgroup.WithContext(ctx)
+	g.Go(func() error {
+		log.Info("outbox relay started", "interval", cfg.OutboxInterval.String(), "brokers", cfg.KafkaBrokers)
+		return relay.Run(ctx)
+	})
 	g.Go(func() error {
 		log.Info("HTTP listening", "port", cfg.HTTPPort, "auth", cfg.AuthEnabled, "inventory", cfg.InventoryAddr)
 		if err := httpServer.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {

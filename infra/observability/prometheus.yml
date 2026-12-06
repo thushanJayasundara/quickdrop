@@ -13,3 +13,8 @@ scrape_configs:
     metrics_path: /metrics
     static_configs:
       - targets: ["inventory-service:8088", "host.docker.internal:8088"]
+
+  - job_name: fulfillment-service
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["fulfillment-service:8089", "host.docker.internal:8089"]

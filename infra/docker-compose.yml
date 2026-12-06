@@ -178,6 +178,27 @@ services:
       - "8088:8088"   # REST + /metrics
       - "9088:9088"   # gRPC
 
+  fulfillment-service:
+    profiles: ["apps"]
+    build: ../services/fulfillment-service
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      keycloak:
+        condition: service_started
+      inventory-service:
+        condition: service_started
+    environment:
+      DATABASE_URL: postgres://quickdrop:quickdrop@postgres:5432/fulfillment_db?sslmode=disable
+      INVENTORY_GRPC_ADDR: inventory-service:9088
+      KAFKA_BROKERS: kafka:9092
+      JWKS_URL: http://keycloak:8080/realms/quickdrop/protocol/openid-connect/certs
+      EXPECTED_ISSUER: http://localhost:8081/realms/quickdrop
+    ports:
+      - "8089:8089"   # REST + /metrics
+
 volumes:
   postgres-data:
   mongo-data:

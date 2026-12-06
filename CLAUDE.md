@@ -54,6 +54,7 @@ Done:
 - [x] Docs, ADRs, infra (docker-compose, Keycloak realm, observability)
 - [x] `user-service` (Java): reference implementation of the conventions
 - [x] `inventory-service` (Go): reference implementation for Go services (see its README)
+- [x] `fulfillment-service` (Go): orders and picking; reference for a gRPC client between services (see its README)
 
 Next, in this order (the Go marts services matter most for the target role):
 1. `bff-gateway` (Java): Spring Cloud Gateway + Spring Security OAuth2 Client against Keycloak client `bff-gateway`; HttpOnly session cookie; TokenRelay filter; routes `/api/users/**` → user-service etc.; Redis rate limiter.
