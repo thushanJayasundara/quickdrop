@@ -124,6 +124,16 @@ class GatewayIT extends GatewayTestBase {
     }
 
     @Test
+    void theDemoPageIsPublicAndSetsTheCsrfCookie() {
+        web.get().uri("/").exchange()
+                .expectStatus().isOk()
+                .expectHeader().contentTypeCompatibleWith(MediaType.TEXT_HTML)
+                // readable by our page (not HttpOnly), so it can send it back as X-XSRF-TOKEN
+                .expectCookie().exists("XSRF-TOKEN")
+                .expectCookie().httpOnly("XSRF-TOKEN", false);
+    }
+
+    @Test
     void healthIsPublic() {
         web.get().uri("/actuator/health").exchange().expectStatus().isOk();
     }

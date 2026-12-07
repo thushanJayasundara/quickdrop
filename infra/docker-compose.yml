@@ -247,6 +247,29 @@ services:
       - "8086:8086"   # REST + /metrics
       - "9086:9086"   # gRPC
 
+  bff-gateway:
+    profiles: ["apps"]
+    build: ../services/bff-gateway
+    depends_on:
+      redis:
+        condition: service_started
+      keycloak:
+        condition: service_started
+    environment:
+      # The browser goes to Keycloak on localhost:8081; the gateway talks to it inside Docker.
+      KEYCLOAK_PUBLIC_URL: http://localhost:8081
+      KEYCLOAK_INTERNAL_URL: http://keycloak:8080
+      BFF_CLIENT_SECRET: ${BFF_CLIENT_SECRET:-dev-bff-secret-change-me}
+      REDIS_HOST: redis
+      USER_SERVICE_URL: http://user-service:8082
+      CATALOG_SERVICE_URL: http://catalog-service:8086
+      REPLENISHMENT_SERVICE_URL: http://replenishment-service:8087
+      INVENTORY_SERVICE_URL: http://inventory-service:8088
+      FULFILLMENT_SERVICE_URL: http://fulfillment-service:8089
+      MANAGEMENT_OTLP_TRACING_ENDPOINT: http://otel-collector:4318/v1/traces
+    ports:
+      - "8080:8080"   # the only port the browser needs: demo page + /api/**
+
 volumes:
   postgres-data:
   mongo-data:

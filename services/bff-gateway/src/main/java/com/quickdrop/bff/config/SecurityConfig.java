@@ -70,6 +70,8 @@ class SecurityConfig {
         return http
                 .authorizeExchange(ex -> ex
                         .pathMatchers("/actuator/health/**", "/actuator/prometheus").permitAll()
+                        // the demo page itself is public: it asks /api/me and shows a "Log in" button
+                        .pathMatchers("/", "/index.html", "/favicon.ico").permitAll()
                         .anyExchange().authenticated())
                 .oauth2Login(login -> login.authorizationRequestResolver(pkce))
                 .exceptionHandling(e -> e.authenticationEntryPoint(entryPoint()))

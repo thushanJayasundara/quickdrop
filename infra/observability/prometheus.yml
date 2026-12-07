@@ -28,3 +28,8 @@ scrape_configs:
     metrics_path: /metrics
     static_configs:
       - targets: ["catalog-service:8086", "host.docker.internal:8086"]
+
+  - job_name: bff-gateway
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["bff-gateway:8080", "host.docker.internal:8080"]

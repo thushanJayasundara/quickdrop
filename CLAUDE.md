@@ -57,6 +57,7 @@ Done:
 - [x] `fulfillment-service` (Go): orders and picking; reference for a gRPC client between services (see its README)
 - [x] `replenishment-service` (Kotlin): reference for Kotlin services, Kafka consumers and service accounts (see its README)
 - [x] `catalog-service` (Kotlin): prices, campaigns, near-expiry markdowns; reference for a Kotlin gRPC server (see its README)
+- [x] `bff-gateway` (Java): Keycloak login (PKCE), HttpOnly session in Redis, TokenRelay, CSRF, per-user rate limit, demo page at http://localhost:8080 (see its README)
 
 Next, in this order (the Go marts services matter most for the target role):
 1. `bff-gateway` (Java): Spring Cloud Gateway + Spring Security OAuth2 Client against Keycloak client `bff-gateway`; HttpOnly session cookie; TokenRelay filter; routes `/api/users/**` → user-service etc.; Redis rate limiter.

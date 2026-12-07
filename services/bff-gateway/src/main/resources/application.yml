@@ -102,6 +102,12 @@ management:
     health:
       probes:
         enabled: true
+  metrics:
+    distribution:
+      # buckets so Grafana can draw p95 latency (gateway routes and all HTTP requests)
+      percentiles-histogram:
+        spring.cloud.gateway.requests: true
+        http.server.requests: true
 
 logging:
   structured:

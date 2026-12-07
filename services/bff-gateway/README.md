@@ -19,7 +19,7 @@ browser ──HttpOnly session cookie──▶ bff-gateway :8080 ──Authoriza
 |---|---|---|
 | B1 | Login with Keycloak (PKCE), routes with TokenRelay, `/api/me`, 401 JSON for the API, CSRF for the SPA | done |
 | B2 | Logout (Keycloak end session), sessions in Redis (Spring Session), rate limiting per user (Redis) | done |
-| B3 | Dockerfile, compose, CI, Prometheus/Grafana, a small test page with log in / log out | next |
+| B3 | Dockerfile, compose, CI, Prometheus/Grafana, a small test page with log in / log out | done |
 
 ## Routes
 
@@ -60,10 +60,24 @@ expires after 5 minutes) and loses the `Cookie` header.
   Over the limit → **429**; headers `X-RateLimit-Remaining` etc. Per user, not per IP: a store's
   phones share one IP. If Redis is down, the limiter lets requests through (fails open).
 
+## Demo page and observability (B3)
+
+- **Demo page:** `http://localhost:8080/` (public; `src/main/resources/static/index.html`). Buttons: Log in, Log out,
+  Who am I, Milk price (catalog), Place an order (fulfillment, CUSTOMER role), and a 60-request burst that shows 429s.
+  The page has no token and no JavaScript auth library: just the session cookie and the `X-XSRF-TOKEN` header.
+- **Docker:** `bff-gateway` in `infra/docker-compose.yml` (profile `apps`, port 8080). The browser uses Keycloak on
+  `localhost:8081`; the gateway fetches tokens over `keycloak:8080`. Keycloak's fixed hostname keeps the issuer the same.
+- **Metrics:** `/actuator/prometheus`, Prometheus job `bff-gateway`. Grafana "BFF gateway" row: requests by route and
+  status, p95 per route, and 401 / 403 / 429 rejections (stopped at the gateway, never reach a service).
+- **CI:** `.github/workflows/bff-gateway.yml`, path filter `services/bff-gateway/**`.
+
 ## Run and test
 
 ```bash
 mvn verify        # unit tests + GatewayIT + RateLimitIT (Docker for Redis; no Keycloak: users are simulated)
 mvn spring-boot:run   # needs Redis from infra/docker-compose (localhost:6379)
-# then open http://localhost:8080/api/me in the browser → Keycloak login → your name and roles
+# then open http://localhost:8080 → Log in → Who am I / Milk price / Place an order
+
+# or everything in Docker (from the repo root):
+docker compose -f infra/docker-compose.yml --profile apps up -d --build
 ```
