@@ -30,9 +30,6 @@ Every message is the **full picture**, not a diff: a client that missed one is r
 
 - **Only forward.** Events of two topics arrive in any order, and Kafka may repeat one. A status only replaces
   an older one; a cancel is final. So applying an event is idempotent by itself: no event-id table needed.
-- **Nothing is lost when the topics race.** courier-service's "assigned" can be read before fulfillment's
-  "packed" (two topics, two consumers). The picture then starts from the courier side and gets its customer
-  when fulfillment's event arrives. Until then no customer can watch it.
 - **The most advanced fact wins.** "Delivered" from courier-service before "handed over" from fulfillment still
   shows DELIVERED.
 - **Courier privacy.** The courier's position is kept and shown only while they work on this order;
@@ -55,14 +52,37 @@ Every message is the **full picture**, not a diff: a client that missed one is r
 - **Unlink only your own link:** a late "delivered" for an old job never removes the courier's link to a newer job.
 - **Pub/sub is fire-and-forget**, on purpose: every message is the full picture, and a reconnecting client gets a fresh snapshot.
 
+## WebSocket `/ws/tracking` (port 8091)
+
+```
+client → {"type":"subscribe","orderId":"…"}    server → {"type":"snapshot","order":{…}}, then {"type":"update","order":{…}} …
+client → {"type":"unsubscribe","orderId":"…"}
+client → {"type":"ping"}                        server → {"type":"pong"}
+errors   {"type":"error","orderId":"…","code":"NOT_FOUND | FORBIDDEN | BAD_REQUEST | TOO_MANY","message":"…"}
+```
+
+- **The handshake is an HTTP GET**, checked like any API call: a valid Keycloak JWT in `Authorization`
+  (the BFF adds it with TokenRelay). No token → 401, no socket.
+- **Who may watch is checked per subscription** in the application core (customer of the order, its courier,
+  PICKER/ADMIN). A refused subscription gets `FORBIDDEN` and no later updates.
+- **Origin check** (`ALLOWED_ORIGINS`): the BFF opens sockets with the browser's cookie, so a page on another
+  site must not be able to open one in the user's name (cross-site WebSocket hijacking) → 403.
+- **Subscribe, then snapshot**: the subscription is registered before the snapshot is read, so no update falls
+  in between. Messages are full pictures; a client keeps the one with the newest `updatedAt`.
+- **Slow clients** are cut off (5 s or 64 KB behind) instead of slowing everyone down. At most 20 orders per connection.
+- `NOT_FOUND` right after checkout is normal: the first event is still on its way. Retry in a second.
+
+Metrics: `notification_ws_sessions`, `notification_ws_watched_orders`, `notification_ws_subscribe_total{result}`,
+`notification_ws_updates_delivered_total`, plus Spring Kafka's listener timers (`spring_kafka_listener_*`).
+
 ## Build plan
 
 | Step | What | Status |
 |---|---|---|
 | N1 | Domain (tracking picture, stages, privacy, access rule) and use cases, unit tests | done |
 | N2 | Redis store (version check) + pub/sub, Kafka consumers for 3 topics with DLQ, integration tests | done |
-| N3 | WebSocket endpoint: JWT at the handshake, subscribe per order, snapshot + live updates, metrics | next |
-| N4 | Dockerfile, compose, CI, Prometheus/Grafana, gateway WebSocket route, live panel on the demo page | |
+| N3 | WebSocket endpoint: JWT at the handshake, subscribe per order, snapshot + live updates, metrics | done |
+| N4 | Dockerfile, compose, CI, Prometheus/Grafana, gateway WebSocket route, live panel on the demo page | next |
 
 ## Run the tests
 
