@@ -177,15 +177,58 @@ func TestCommit_IsIdempotent(t *testing.T) {
 	}
 }
 
-func TestCommit_TooLateIsRefused(t *testing.T) {
+func TestCommit_PastItsTimeBeforeTheExpiryJobIsANormalCommit(t *testing.T) {
+	f := newFixture(t, map[uuid.UUID]int{milk: 10})
+	r, _ := f.svc.Reserve(ctx, order(line(milk, 3)))
+	f.now = start.Add(16 * time.Minute) // too late, but the expiry job has not run yet
+
+	if _, err := f.svc.Commit(ctx, r.OrderID, nil); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	if m := f.level(t, milk); m.OnHand != 7 || m.Reserved != 0 {
+		t.Errorf("milk = %+v, want on hand 7, reserved 0", m)
+	}
+}
+
+func TestCommit_LateAfterExpiryTakesFreeStock(t *testing.T) {
 	f := newFixture(t, map[uuid.UUID]int{milk: 10})
 	r, _ := f.svc.Reserve(ctx, order(line(milk, 3)))
 	f.now = start.Add(16 * time.Minute)
+	if n, err := f.svc.ExpireDue(ctx, 10); err != nil || n != 1 {
+		t.Fatalf("expire: %d %v", n, err)
+	}
 
-	_, err := f.svc.Commit(ctx, r.OrderID, nil)
+	// the slow picker packs 2 of the 3
+	got, err := f.svc.Commit(ctx, r.OrderID, []domain.ReservationLine{line(milk, 2)})
 
-	if !errors.Is(err, domain.ErrReservationExpired) {
-		t.Fatalf("err = %v, want ErrReservationExpired", err)
+	if err != nil || got.Status != domain.StatusCommitted {
+		t.Fatalf("late commit: %v %v", got, err)
+	}
+	if m := f.level(t, milk); m.OnHand != 8 || m.Reserved != 0 {
+		t.Errorf("milk = %+v, want on hand 8 (2 sold), reserved 0", m)
+	}
+}
+
+func TestCommit_LateNeverTakesStockPromisedToAnotherOrder(t *testing.T) {
+	f := newFixture(t, map[uuid.UUID]int{milk: 3})
+	slow, _ := f.svc.Reserve(ctx, order(line(milk, 3)))
+	f.now = start.Add(16 * time.Minute)
+	_, _ = f.svc.ExpireDue(ctx, 10)
+	// the milk went back on sale and another customer bought it
+	if _, err := f.svc.Reserve(ctx, order(line(milk, 3))); err != nil {
+		t.Fatalf("second order: %v", err)
+	}
+
+	_, err := f.svc.Commit(ctx, slow.OrderID, nil)
+
+	if !errors.Is(err, domain.ErrInsufficientStock) {
+		t.Fatalf("err = %v, want ErrInsufficientStock", err)
+	}
+	if m := f.level(t, milk); m.OnHand != 3 || m.Reserved != 3 {
+		t.Errorf("milk = %+v; the other order must keep its 3", m)
+	}
+	if r, _ := f.repo.FindReservationByOrder(ctx, slow.OrderID); r.Status != domain.StatusExpired {
+		t.Errorf("status %s; a refused late pack changes nothing", r.Status)
 	}
 }
 

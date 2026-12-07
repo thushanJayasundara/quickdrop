@@ -193,12 +193,24 @@ func (s *Service) PickList(ctx context.Context, id uuid.UUID) ([]domain.PickTask
 	return o.PickList(), nil
 }
 
-// Queue is the picker screen: orders waiting or being picked in one store, oldest first.
-func (s *Service) Queue(ctx context.Context, storeID uuid.UUID, limit int) ([]*domain.Order, error) {
+// Queue is the picker screen: open orders of one store in the given statuses, oldest first.
+// No statuses means "still to pick" (PLACED, PICKING). PICKED and PACKED show the bags
+// waiting at the door for a courier.
+func (s *Service) Queue(ctx context.Context, storeID uuid.UUID, statuses []domain.Status, limit int) ([]*domain.Order, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
-	return s.repo.ListByStore(ctx, storeID, []domain.Status{domain.StatusPlaced, domain.StatusPicking}, limit)
+	if len(statuses) == 0 {
+		statuses = []domain.Status{domain.StatusPlaced, domain.StatusPicking}
+	}
+	for _, st := range statuses {
+		switch st {
+		case domain.StatusPlaced, domain.StatusPicking, domain.StatusPicked, domain.StatusPacked:
+		default:
+			return nil, ErrBadQueueFilter
+		}
+	}
+	return s.repo.ListByStore(ctx, storeID, statuses, limit)
 }
 
 // change is the shape of every use case after PlaceOrder: load, apply one domain method,

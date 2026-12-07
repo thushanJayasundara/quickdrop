@@ -5,6 +5,7 @@ package memory
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"sync"
 	"time"
@@ -79,12 +80,27 @@ func (r *Repository) SaveCommitted(_ context.Context, res *domain.Reservation, a
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	stored, ok := r.reservations[res.OrderID]
-	if !ok || stored.Status != domain.StatusPending {
+	from := domain.StatusPending
+	if res.Late {
+		from = domain.StatusExpired
+	}
+	if !ok || stored.Status != from {
 		return app.ErrConflict
+	}
+	if res.Late { // all or nothing, like the database transaction
+		for _, l := range res.Lines {
+			if l.Quantity > r.stock[key{res.StoreID, l.ProductID}].Available() {
+				return fmt.Errorf("product %s: %w", l.ProductID, domain.ErrInsufficientStock)
+			}
+		}
 	}
 	for _, l := range res.Lines {
 		k := key{res.StoreID, l.ProductID}
-		if err := r.stock[k].Commit(l.Quantity); err != nil {
+		take := r.stock[k].Commit
+		if res.Late {
+			take = r.stock[k].Sell
+		}
+		if err := take(l.Quantity); err != nil {
 			return err
 		}
 		r.takeFromLots(k, l.Quantity)

@@ -267,9 +267,45 @@ func TestQueueIsOldestFirstAndOnlyOpenOrders(t *testing.T) {
 	b := w.place(t)
 	_, _ = w.svc.Cancel(ctx, b.ID, "test")
 
-	q, err := w.svc.Queue(ctx, w.store, 0)
+	q, err := w.svc.Queue(ctx, w.store, nil, 0)
 	if err != nil || len(q) != 1 || q[0].ID != a.ID {
 		t.Fatalf("queue = %v, err = %v", q, err)
+	}
+}
+
+func TestQueueCanListPackedBagsWaitingForACourier(t *testing.T) {
+	w := newWorld()
+	ctx := context.Background()
+	waiting := w.place(t)
+	packed := w.place(t) // 3 milk + 1 bread
+	mustDo := func(_ *domain.Order, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustDo(w.svc.StartPicking(ctx, packed.ID, "picker-1"))
+	mustDo(w.svc.Pick(ctx, packed.ID, "picker-1", milk, 3))
+	mustDo(w.svc.Pick(ctx, packed.ID, "picker-1", bread, 1))
+	mustDo(w.svc.FinishPicking(ctx, packed.ID, "picker-1"))
+	mustDo(w.svc.Pack(ctx, packed.ID))
+
+	atDoor, err := w.svc.Queue(ctx, w.store, []domain.Status{domain.StatusPicked, domain.StatusPacked}, 0)
+	if err != nil || len(atDoor) != 1 || atDoor[0].ID != packed.ID {
+		t.Fatalf("at the door = %v, err = %v", atDoor, err)
+	}
+	toPick, _ := w.svc.Queue(ctx, w.store, nil, 0)
+	if len(toPick) != 1 || toPick[0].ID != waiting.ID {
+		t.Fatalf("to pick = %v", toPick)
+	}
+}
+
+func TestQueueRefusesClosedStatuses(t *testing.T) {
+	w := newWorld()
+	for _, st := range []domain.Status{domain.StatusHandedOver, domain.StatusCancelled, "NONSENSE"} {
+		if _, err := w.svc.Queue(context.Background(), w.store, []domain.Status{st}, 0); !errors.Is(err, app.ErrBadQueueFilter) {
+			t.Fatalf("%s: want ErrBadQueueFilter, got %v", st, err)
+		}
 	}
 }
 

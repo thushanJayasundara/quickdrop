@@ -12,6 +12,7 @@ Go, hexagonal architecture, PostgreSQL, gRPC, REST, Kafka (transactional outbox)
 | **No deadlocks** between orders | Every transaction touches products in the same (sorted) order |
 | **Safe retries** | `order_id` is unique; a retried `ReserveStock` returns the existing reservation |
 | **Forgotten orders don't lock stock** | Reservations expire (default 15 min); a job releases them |
+| **A slow picker can still pack** | Committing an expired reservation takes the items from free stock; refused (never steals) if another order has them now |
 | **Oldest stock leaves first** | FEFO lot picking (first expired, first out) |
 | **Every change is explainable** | Append-only ledger (`stock_movements`): on hand = sum of movements |
 | **No lost or invented events** | Transactional outbox → relay → Kafka (at-least-once, consumers dedupe by `eventId`) |
@@ -37,7 +38,7 @@ migrations/                    SQL schema, embedded in the binary (goose)
 | RPC | Roles | Errors |
 |---|---|---|
 | `ReserveStock` | any valid user | `FAILED_PRECONDITION` not enough stock, `INVALID_ARGUMENT`, `NOT_FOUND` unknown store |
-| `CommitReservation` | any valid user | `FAILED_PRECONDITION` expired or not pending, `NOT_FOUND` |
+| `CommitReservation` | any valid user | `FAILED_PRECONDITION` released, or expired and the stock is no longer free; `NOT_FOUND` |
 | `ReleaseReservation` | any valid user | `FAILED_PRECONDITION` already committed |
 | `GetStockLevels` | any valid user | `INVALID_ARGUMENT` |
 | `ReceiveStock` | ADMIN | `INVALID_ARGUMENT`, `NOT_FOUND` |

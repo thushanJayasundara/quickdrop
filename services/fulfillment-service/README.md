@@ -57,7 +57,7 @@ checkout ──▶ catalog GetPrices (name + price per line) ──▶ inventory
 | `POST /api/fulfillment/orders` | CUSTOMER, ADMIN (customer id = token `sub`) |
 | `GET /api/fulfillment/orders/{id}` | owner customer, PICKER, COURIER, ADMIN (others get 404) |
 | `POST /api/fulfillment/orders/{id}/cancel` | owner customer, staff |
-| `GET /api/fulfillment/stores/{storeId}/queue` | PICKER, ADMIN |
+| `GET /api/fulfillment/stores/{storeId}/queue[?status=PICKED,PACKED]` | PICKER, ADMIN |
 | `GET /api/fulfillment/orders/{id}/pick-list` | PICKER, ADMIN |
 | `POST .../start-picking`, `.../picks`, `.../shorts`, `.../finish-picking`, `.../pack` | PICKER, ADMIN |
 | `POST .../hand-over` | PICKER, COURIER, ADMIN |

@@ -62,6 +62,20 @@ func (s *StockItem) Commit(qty int) error {
 	return nil
 }
 
+// Sell takes free stock off the shelf with no promise first. Used for a late pack: the
+// order's reservation ran out and its stock went back on sale, but the items are already in
+// the bag. Only what nobody else is promised can go, so a late pack never steals from an order.
+func (s *StockItem) Sell(qty int) error {
+	if qty <= 0 {
+		return ErrInvalidQuantity
+	}
+	if qty > s.Available() {
+		return ErrInsufficientStock
+	}
+	s.OnHand -= qty
+	return nil
+}
+
 // Receive adds a delivery to the shelf.
 func (s *StockItem) Receive(qty int) error {
 	if qty <= 0 {

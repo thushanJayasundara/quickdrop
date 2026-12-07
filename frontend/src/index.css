@@ -91,3 +91,26 @@ button.wide { width: 100%; }
 .tracking-text { font-size: 1.05rem; margin: .25rem 0; }
 .dot { display: inline-block; width: .55rem; height: .55rem; border-radius: 50%; background: var(--muted); margin-right: .2rem; }
 .dot.live { background: #16a34a; }
+
+/* picker: big touch targets, readable at arm's length on a handheld */
+.picker { max-width: 640px; margin: 0 auto; display: grid; gap: 1rem; }
+.picker h1 { margin-bottom: 0; }
+a.button { display: inline-block; text-decoration: none; text-align: center; border-radius: 8px; padding: .5rem 1rem; border: 1px solid var(--border); }
+a.button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.big { font-size: 1.1rem; padding: .8rem 1.25rem; min-height: 3rem; }
+.queue { list-style: none; padding: 0; margin: .5rem 0 0; }
+.queue a { display: grid; grid-template-columns: 6rem 1fr auto; gap: .75rem; align-items: center; padding: .55rem 0; border-bottom: 1px solid var(--border); text-decoration: none; color: var(--text); }
+.queue .badge { margin: 0 0 0 .35rem; }
+.location { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; letter-spacing: .04em; }
+.next-task .location { font-size: 2.5rem; margin: .5rem 0 0; color: var(--accent); }
+.actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; }
+progress { width: 100%; height: .6rem; accent-color: var(--accent); }
+.route { padding-left: 1.25rem; margin: .5rem 0 0; }
+.route li { display: grid; grid-template-columns: 5.5rem 1fr auto; gap: .75rem; padding: .3rem 0; }
+
+/* narrow screens (the picker's handheld): keep the top bar on one line */
+.topbar nav a, .who, .who button { white-space: nowrap; }
+@media (max-width: 520px) {
+  .topbar { gap: .75rem; padding: .6rem 1rem; }
+  .who > span { display: none; }
+}

@@ -127,3 +127,20 @@ func TestStockItem_Receive(t *testing.T) {
 		t.Errorf("Receive(0) err = %v, want ErrInvalidQuantity", err)
 	}
 }
+
+func TestStockItem_Sell_TakesOnlyFreeStock(t *testing.T) {
+	s := StockItem{OnHand: 5, Reserved: 3} // 2 free
+
+	if err := s.Sell(3); !errors.Is(err, ErrInsufficientStock) {
+		t.Fatalf("selling 3 with 2 free: err = %v, want ErrInsufficientStock", err)
+	}
+	if err := s.Sell(0); !errors.Is(err, ErrInvalidQuantity) {
+		t.Fatalf("selling 0: err = %v, want ErrInvalidQuantity", err)
+	}
+	if err := s.Sell(2); err != nil {
+		t.Fatalf("Sell(2): %v", err)
+	}
+	if s.OnHand != 3 || s.Reserved != 3 {
+		t.Errorf("stock = %+v, want on hand 3 and the 3 promised to other orders untouched", s)
+	}
+}

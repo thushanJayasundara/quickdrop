@@ -9,9 +9,10 @@ import (
 // ReservationStatus is where a reservation is in its life.
 //
 //	PENDING ──commit──▶ COMMITTED   (order packed, items left the shelf)
-//	   │
+//	   │                    ▲
+//	   │                    └── late commit: packed after all, if the stock is still free
 //	   ├──release──▶ RELEASED        (order cancelled)
-//	   └──timeout──▶ EXPIRED         (never packed in time, stock goes back on sale)
+//	   └──timeout──▶ EXPIRED ────────┘  (not packed in time: stock went back on sale meanwhile)
 type ReservationStatus string
 
 const (
@@ -40,6 +41,10 @@ type Reservation struct {
 	// Returned is set by CommitPicked: what was reserved but not picked (short picks).
 	// The repository puts it back on sale in the same transaction as the commit.
 	Returned []ReservationLine
+
+	// Late is set by CommitPicked on an EXPIRED reservation: nothing is held for the order any
+	// more, so the repository must take the items from FREE stock (and refuse if it is gone).
+	Late bool
 }
 
 // NewReservation validates the lines and creates a PENDING reservation that expires after ttl.
@@ -73,18 +78,26 @@ func (r *Reservation) IsExpired(now time.Time) bool {
 	return r.Status == StatusPending && !now.Before(r.ExpiresAt)
 }
 
-// Commit marks the whole reservation as packed. Only a pending, unexpired reservation can be committed.
+// Commit marks the whole reservation as packed (see CommitPicked).
 func (r *Reservation) Commit(now time.Time) error { return r.CommitPicked(nil, now) }
 
 // CommitPicked marks the reservation as packed with what the picker really put in the bag.
 // Afterwards Lines holds what leaves the shelf and Returned what goes back on sale.
 // An empty picked list means "everything reserved was picked".
+//
+// A slow picker is normal on a shop floor, so time alone never refuses a pack:
+//   - PENDING past its time (the expiry job has not run yet): the stock is still held, commit as usual.
+//   - EXPIRED: the stock went back on sale, but the items are in the bag. Commit late (Late = true):
+//     the repository takes them from free stock, or refuses with ErrInsufficientStock.
+//
+// A RELEASED reservation (order cancelled) or a COMMITTED one cannot be committed.
 func (r *Reservation) CommitPicked(picked []ReservationLine, now time.Time) error {
-	if r.Status != StatusPending {
+	switch r.Status {
+	case StatusPending:
+	case StatusExpired:
+		r.Late = true
+	default:
 		return ErrReservationNotOpen
-	}
-	if r.IsExpired(now) {
-		return ErrReservationExpired
 	}
 	if len(picked) == 0 {
 		r.Status = StatusCommitted
@@ -119,6 +132,9 @@ func (r *Reservation) CommitPicked(picked []ReservationLine, now time.Time) erro
 		if rest := l.Quantity - took[l.ProductID]; rest > 0 {
 			back = append(back, ReservationLine{ProductID: l.ProductID, Quantity: rest})
 		}
+	}
+	if r.Late {
+		back = nil // an expired reservation holds nothing: the rest is already back on sale
 	}
 	r.Lines, r.Returned = take, back
 	r.Status = StatusCommitted

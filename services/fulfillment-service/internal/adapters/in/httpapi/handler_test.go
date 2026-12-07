@@ -214,6 +214,12 @@ func TestPickerFlowWithShortPick(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("queue: %d %v", code, out)
 	}
+	if code, _, _ := a.do(picker1, "GET", "/api/fulfillment/stores/"+store.String()+"/queue?status=picked,PACKED", nil); code != http.StatusOK {
+		t.Fatalf("queue of bags at the door: %d", code)
+	}
+	if code, _, _ := a.do(picker1, "GET", "/api/fulfillment/stores/"+store.String()+"/queue?status=CANCELLED", nil); code != http.StatusBadRequest {
+		t.Fatalf("closed statuses must be 400, got %d", code)
+	}
 
 	steps := []struct {
 		who    caller

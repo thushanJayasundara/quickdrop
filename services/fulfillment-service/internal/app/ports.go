@@ -23,14 +23,20 @@ var (
 	ErrOutOfStock = errors.New("not enough stock for this order")
 	// ErrStockUnavailable: inventory did not answer (down, timeout). Safe to retry later.
 	ErrStockUnavailable = errors.New("inventory is not available, try again")
-	// ErrReservationLost: the reservation expired or was released before packing
-	// (for example the order sat too long in the queue). The order cannot be packed.
-	ErrReservationLost = errors.New("stock reservation expired or was released")
+	// ErrReservationLost: inventory no longer holds stock for this order and could not take it
+	// from free stock either (the hold ran out and the items were sold meanwhile, or the
+	// reservation was released). A late pack whose stock is still free succeeds in inventory,
+	// so this means: put the items back and cancel the order.
+	ErrReservationLost = errors.New("the stock for this order is gone: its hold ran out and the items were sold meanwhile")
 
 	// ErrNotSold: catalog has no price for a product in this store. The cart must change.
 	ErrNotSold = errors.New("product is not sold in this store")
 	// ErrPricesUnavailable: catalog did not answer (down, timeout). Safe to retry later.
 	ErrPricesUnavailable = errors.New("catalog is not available, try again")
+
+	// ErrBadQueueFilter: the queue lists open orders only. Closed ones grow forever and
+	// belong in reports, not on the picker screen.
+	ErrBadQueueFilter = errors.New("queue lists open orders only: PLACED, PICKING, PICKED or PACKED")
 )
 
 // OrderRepository is everything the use cases need from storage.

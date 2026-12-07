@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -228,13 +229,19 @@ func (h *Handler) visibleOrder(w http.ResponseWriter, r *http.Request) (*domain.
 
 // --- picker screen -------------------------------------------------------------------------
 
-// GET /api/fulfillment/stores/{storeId}/queue
+// GET /api/fulfillment/stores/{storeId}/queue?status=PICKED,PACKED  (no status: still to pick)
 func (h *Handler) queue(w http.ResponseWriter, r *http.Request) {
 	storeID, ok := pathID(w, r, "storeId")
 	if !ok {
 		return
 	}
-	orders, err := h.svc.Queue(r.Context(), storeID, 50)
+	var statuses []domain.Status
+	for _, s := range strings.Split(r.URL.Query().Get("status"), ",") {
+		if s = strings.TrimSpace(s); s != "" {
+			statuses = append(statuses, domain.Status(strings.ToUpper(s)))
+		}
+	}
+	orders, err := h.svc.Queue(r.Context(), storeID, statuses, 50)
 	if err != nil {
 		h.fail(w, err)
 		return
@@ -360,6 +367,9 @@ func (h *Handler) reply(w http.ResponseWriter) func(*domain.Order, error) {
 // fail maps errors to status codes, with the same RFC 9457 body as the other services.
 func (h *Handler) fail(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, app.ErrBadQueueFilter):
+		problem(w, http.StatusBadRequest, "Bad Request", err.Error())
+
 	// the request itself is wrong
 	case errors.Is(err, domain.ErrInvalidOrder), errors.Is(err, domain.ErrInvalidQuantity),
 		errors.Is(err, domain.ErrDuplicateProduct), errors.Is(err, domain.ErrUnknownProduct),
