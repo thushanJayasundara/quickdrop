@@ -4,6 +4,8 @@ import { Layout } from "./Layout";
 import { HomePage } from "../pages/HomePage";
 import { ComingSoon } from "../pages/ComingSoon";
 import { NotFound } from "../pages/NotFound";
+import { ShopPage } from "../pages/ShopPage";
+import { OrderPage } from "../pages/OrderPage";
 
 // oxlint-disable-next-line react/only-export-components -- a route table, not a component
 export const routes: RouteObject[] = [
@@ -11,7 +13,8 @@ export const routes: RouteObject[] = [
     element: <Layout />,
     children: [
       { index: true, element: <HomePage /> },
-      { path: "shop", element: <RequireRole roles={["CUSTOMER", "ADMIN"]}><ComingSoon title="Shop" step="U2" /></RequireRole> },
+      { path: "shop", element: <RequireRole roles={["CUSTOMER", "ADMIN"]}><ShopPage /></RequireRole> },
+      { path: "shop/orders/:orderId", element: <RequireRole roles={["CUSTOMER", "ADMIN"]}><OrderPage /></RequireRole> },
       { path: "picker", element: <RequireRole roles={["PICKER", "ADMIN"]}><ComingSoon title="Picker" step="U3" /></RequireRole> },
       { path: "ops", element: <RequireRole roles={["PICKER", "ADMIN"]}><ComingSoon title="Store ops" step="U4" /></RequireRole> },
       { path: "*", element: <NotFound /> },

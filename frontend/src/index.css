@@ -61,3 +61,33 @@ button:disabled { opacity: .5; cursor: default; }
 .muted { color: var(--muted); }
 .small { font-size: .875rem; }
 .error { color: var(--danger); }
+
+/* ---- shop ---- */
+.shop { display: grid; grid-template-columns: 1fr 300px; gap: 1.5rem; align-items: start; }
+@media (max-width: 800px) { .shop { grid-template-columns: 1fr; } }
+.product h2 { margin-bottom: .25rem; }
+.price { margin: .25rem 0; font-size: 1.15rem; }
+.price s { font-size: .9rem; margin-left: .35rem; }
+.badge { display: inline-block; font-size: .78rem; padding: .1rem .5rem; border-radius: 999px; background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); margin: 0 0 .5rem; }
+.badge.warn { background: color-mix(in srgb, #d97706 20%, transparent); color: #d97706; margin-left: .35rem; }
+.stepper { display: flex; align-items: center; gap: .75rem; margin-top: .5rem; }
+.stepper button { width: 2.2rem; padding: .3rem 0; }
+.cart { position: sticky; top: 5rem; }
+.cart h3 { font-size: 1rem; margin: 1.25rem 0 .35rem; }
+.lines { list-style: none; padding: 0; margin: .5rem 0; }
+.lines li { display: flex; justify-content: space-between; gap: 1rem; padding: .3rem 0; border-bottom: 1px solid var(--border); }
+.links { padding-left: 1.1rem; margin: 0; }
+.total { display: flex; justify-content: space-between; margin: .6rem 0; }
+button.wide { width: 100%; }
+
+/* ---- order + tracking ---- */
+.order { display: grid; gap: 1rem; max-width: 760px; }
+.order h1 { margin: 0; }
+.steps { display: flex; flex-wrap: wrap; gap: .35rem; margin: 0 0 .75rem; padding: 0; list-style: none; }
+.step { padding: .25rem .65rem; border-radius: 999px; border: 1px solid var(--border); font-size: .85rem; color: var(--muted); }
+.step.done { color: var(--text); }
+.step.now { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.step.cancelled { background: var(--danger); border-color: var(--danger); color: #fff; }
+.tracking-text { font-size: 1.05rem; margin: .25rem 0; }
+.dot { display: inline-block; width: .55rem; height: .55rem; border-radius: 50%; background: var(--muted); margin-right: .2rem; }
+.dot.live { background: #16a34a; }
