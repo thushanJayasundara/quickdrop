@@ -111,9 +111,7 @@ class RestaurantOrderServiceTest {
         service.markReady(veeti, order.id)
         assertFailsWith<OrderException.CourierNotAtDoor> { service.handOver(veeti, order.id) }
 
-        // R3: courier-service events set this; here we set it directly
-        val stored = orders.find(order.id)!!
-        orders.orders[order.id] = stored.courierArrived("courier-1", clock.instant())
+        service.onCourierUpdate(CourierUpdate(UUID.randomUUID(), CourierUpdate.Type.ARRIVED, order.id, "courier-1", null))
         assertEquals(CourierStatus.AT_PICKUP, orders.find(order.id)!!.courier?.status)
         assertEquals(OrderStatus.PICKED_UP, service.handOver(veeti, order.id).status)
         assertEquals("OrderPickedUp", orders.events.last().eventType)
@@ -160,5 +158,40 @@ class RestaurantOrderServiceTest {
         val stale = orders.find(order.id)!!
         service.accept(veeti, order.id)
         assertFailsWith<ConcurrentChangeException> { orders.update(stale.accept(clock.instant()), emptyList(), "veeti") }
+    }
+
+    private fun courier(type: CourierUpdate.Type, orderId: UUID, courierId: String? = "courier-1", eta: Int? = null, eventId: UUID = UUID.randomUUID()) =
+        service.onCourierUpdate(CourierUpdate(eventId, type, orderId, courierId, eta))
+
+    @Test
+    fun `courier news moves the order from the kitchen to the customer's door`() {
+        val order = place()
+        service.accept(veeti, order.id)
+
+        assertEquals(CourierOutcome.APPLIED, courier(CourierUpdate.Type.ASSIGNED, order.id, eta = 240))
+        assertEquals(240, orders.find(order.id)!!.courier?.etaSeconds)
+        service.markReady(veeti, order.id)
+        assertEquals(CourierOutcome.APPLIED, courier(CourierUpdate.Type.ARRIVED, order.id))
+        service.handOver(veeti, order.id)
+        assertEquals(CourierOutcome.APPLIED, courier(CourierUpdate.Type.DELIVERED, order.id))
+
+        assertEquals(OrderStatus.DELIVERED, orders.find(order.id)!!.status)
+        assertEquals("OrderDelivered", orders.events.last().eventType)
+        assertEquals("courier-service", orders.history.last().third)
+    }
+
+    @Test
+    fun `a redelivered courier event is applied once, stale news changes nothing`() {
+        val order = place()
+        service.accept(veeti, order.id)
+        val eventId = UUID.randomUUID()
+
+        assertEquals(CourierOutcome.APPLIED, courier(CourierUpdate.Type.ASSIGNED, order.id, eventId = eventId))
+        assertEquals(CourierOutcome.DUPLICATE, courier(CourierUpdate.Type.ASSIGNED, order.id, eventId = eventId))
+        assertEquals(CourierOutcome.NO_CHANGE, courier(CourierUpdate.Type.DELIVERED, order.id), "not picked up: stale")
+        assertEquals(CourierOutcome.UNKNOWN_ORDER, courier(CourierUpdate.Type.ASSIGNED, UUID.randomUUID()))
+
+        assertEquals(CourierOutcome.APPLIED, courier(CourierUpdate.Type.DISPATCH_CANCELLED, order.id))
+        assertEquals(null, orders.find(order.id)!!.courier, "the kitchen waits for a new courier")
     }
 }

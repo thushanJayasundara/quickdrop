@@ -115,3 +115,66 @@ func TestPermanentFailuresGoToTheDeadLetterTopic(t *testing.T) {
 		})
 	}
 }
+
+func accepted(orderID string, pickup domain.Pickup) app.OrderEvent {
+	return app.OrderEvent{EventID: ids.New(), EventType: app.RestaurantOrderAccepted, OrderID: orderID, Pickup: &pickup}
+}
+
+func TestRestaurantAcceptRegistersThePickupAndDispatchesACourier(t *testing.T) {
+	f := newFixture(t)
+	f.online("c1", near(0.002, 0)) // ~200 m from the store, ~100 m from the restaurant
+	kuja := domain.Pickup{ID: "bee00000-0000-4000-8000-000000000001", Name: "Kuja Burger", Point: near(0.0016, -0.0028)}
+	order := ids.New()
+
+	out, err := f.svc.HandleRestaurantEvent(f.ctx, accepted(order, kuja))
+
+	if err != nil || out != app.OutcomeDispatched {
+		t.Fatalf("got %q, %v", out, err)
+	}
+	a, _ := f.store.AssignmentForOrder(f.ctx, order)
+	if a.CourierID != "c1" || a.OrderType != domain.OrderRestaurant || a.PickupID != kuja.ID || a.Pickup != kuja.Point {
+		t.Fatalf("assignment = %+v", a)
+	}
+	if p, err := f.store.Pickup(f.ctx, kuja.ID); err != nil || p.Name != "Kuja Burger" {
+		t.Fatalf("pickup saved = %+v, %v", p, err)
+	}
+}
+
+func TestRestaurantHandOverAndCancel(t *testing.T) {
+	f := newFixture(t)
+	f.online("c1", near(0, 0.009))
+	f.online("c2", near(0.01, 0))
+	kuja := domain.Pickup{ID: "bee00000-0000-4000-8000-000000000001", Name: "Kuja Burger", Point: near(0.0016, -0.0028)}
+	eaten, rejected := ids.New(), ids.New()
+	_, _ = f.svc.HandleRestaurantEvent(f.ctx, accepted(eaten, kuja))
+	_, _ = f.svc.HandleRestaurantEvent(f.ctx, accepted(rejected, kuja))
+	first, _ := f.store.AssignmentForOrder(f.ctx, eaten)
+
+	out, err := f.svc.HandleRestaurantEvent(f.ctx, app.OrderEvent{EventID: ids.New(), EventType: app.RestaurantOrderPickedUp,
+		OrderID: eaten, CourierID: first.CourierID})
+	if err != nil || out != app.OutcomePickedUp {
+		t.Fatalf("pickup: %q, %v", out, err)
+	}
+	second, _ := f.store.AssignmentForOrder(f.ctx, rejected)
+	out, err = f.svc.HandleRestaurantEvent(f.ctx, app.OrderEvent{EventID: ids.New(), EventType: app.RestaurantOrderCancelled,
+		OrderID: rejected, CancelReason: "out of buns"})
+	if err != nil || out != app.OutcomeCancelled || !f.courier(second.CourierID).IsFree() {
+		t.Fatalf("cancel: %q, %v", out, err)
+	}
+	// a restaurant rejecting BEFORE accept never had a courier: nothing to do
+	if out, err := f.svc.HandleRestaurantEvent(f.ctx, app.OrderEvent{EventID: ids.New(), EventType: app.RestaurantOrderCancelled,
+		OrderID: ids.New()}); err != nil || out != app.OutcomeCancelled {
+		t.Fatalf("early cancel: %q, %v", out, err)
+	}
+}
+
+func TestRestaurantEventsWeDoNotNeedOrCannotUse(t *testing.T) {
+	f := newFixture(t)
+	if out, err := f.svc.HandleRestaurantEvent(f.ctx, app.OrderEvent{EventID: ids.New(), EventType: "OrderReady", OrderID: ids.New()}); err != nil || out != app.OutcomeIgnored {
+		t.Fatalf("OrderReady: %q, %v", out, err)
+	}
+	_, err := f.svc.HandleRestaurantEvent(f.ctx, app.OrderEvent{EventID: ids.New(), EventType: app.RestaurantOrderAccepted, OrderID: ids.New()})
+	if !errors.Is(err, app.ErrPermanent) {
+		t.Fatalf("accept without a pickup must go to the DLQ, got %v", err)
+	}
+}

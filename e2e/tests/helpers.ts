@@ -5,12 +5,30 @@ export const USERS = {
   customer: "customer@quickdrop.dev",
   picker: "picker@quickdrop.dev",
   admin: "admin@quickdrop.dev",
+  venue: "venue@quickdrop.dev",
 } as const;
 const PASSWORD = process.env.E2E_PASSWORD ?? "password";
 
 /** The demo dark store and a product it sells (the same ids in every service's seed data). */
 export const STORE = "11111111-1111-1111-1111-111111111111";
 export const MILK = { id: "22222222-2222-2222-2222-222222222222", name: "Milk 1 l" };
+
+/** A demo restaurant (venue-service seed data) that venue@ works at, and one of its dishes. */
+export const KUJA = { id: "bee00000-0000-4000-8000-000000000001", name: "Kuja Burger" };
+export const CHEESEBURGER = { id: "bee10000-0000-4000-8000-000000000101", name: "Cheeseburger" };
+
+/**
+ * Dispatch only uses free couriers with a fresh position: fail early, with a hint, when there is none
+ * (otherwise the test waits minutes for a courier that never comes).
+ */
+export async function expectAFreeCourier(admin: Page): Promise<void> {
+  const res = await admin.request.get(`/api/couriers/map?lat=60.2925&lng=25.044&radius=5000`);
+  expect(res.status(), `courier map: ${await res.text()}`).toBe(200);
+  const map = (await res.json()) as { status: string; seenAt: string }[];
+  const ready = map.filter((c) => c.status === "AVAILABLE" && Date.now() - Date.parse(c.seenAt) < 60_000);
+  expect(ready.length, "no free courier with a live position nearby: "
+    + "hand over the bags and food waiting at the door (Picker / Kitchen screens) first").toBeGreaterThan(0);
+}
 
 /**
  * Logs in through the real flow: app → gateway → Keycloak login page → back to the app with an

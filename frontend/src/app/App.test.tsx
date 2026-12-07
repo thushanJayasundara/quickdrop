@@ -8,7 +8,7 @@ describe("the app shell", () => {
     fakeBackend({ "/api/me": [401, { title: "Unauthorized", status: 401 }] });
     renderApp("/");
 
-    expect(await screen.findByText("Groceries in minutes")).toBeInTheDocument();
+    expect(await screen.findByText("Groceries and food in minutes")).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: /log in/i }).length).toBeGreaterThan(0);
     expect(within(screen.getByRole("navigation", { name: "Main" })).queryAllByRole("link")).toHaveLength(0);
   });
@@ -22,6 +22,16 @@ describe("the app shell", () => {
     expect(within(nav).getByRole("link", { name: "Picker" })).toBeInTheDocument();
     expect(within(nav).getByRole("link", { name: "Store ops" })).toBeInTheDocument();
     expect(within(nav).queryByRole("link", { name: "Shop" })).not.toBeInTheDocument();
+    expect(within(nav).queryByRole("link", { name: "Kitchen" })).not.toBeInTheDocument();
+  });
+
+  it("a restaurant user sees only the kitchen", async () => {
+    fakeBackend({ "/api/me": [200, user(["VENUE"], "Veera")] });
+    renderApp("/");
+
+    const nav = await screen.findByRole("navigation", { name: "Main" });
+    expect(await within(nav).findAllByRole("link")).toHaveLength(1);
+    expect(within(nav).getByRole("link", { name: "Kitchen" })).toBeInTheDocument();
   });
 
   it("admins see everything", async () => {
@@ -29,7 +39,7 @@ describe("the app shell", () => {
     renderApp("/");
 
     const nav = await screen.findByRole("navigation", { name: "Main" });
-    expect(await within(nav).findAllByRole("link")).toHaveLength(3);
+    expect(await within(nav).findAllByRole("link")).toHaveLength(5);
   });
 
   it("a customer opening the picker screen is told it is not for them", async () => {

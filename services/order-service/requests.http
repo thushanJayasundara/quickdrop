@@ -90,13 +90,21 @@ Authorization: Bearer {{venueToken}}
 
 > {% client.test("ready", () => client.assert(response.status === 200 && response.body.status === "READY")); %}
 
-### 11. Hand-over before any courier is at the door: 409 (couriers come in R3)
+### 11. Accepting dispatched a simulated courier (courier-service read OrderAccepted). Wait until it
+###     is at the door: re-run this request until courier.status is AT_PICKUP (usually < 1 minute).
+< {% const until = Date.now() + 15000; while (Date.now() < until) {} %}
+GET http://localhost:8085/api/restaurant-orders/{{orderId}}
+Authorization: Bearer {{venueToken}}
+
+> {% client.test("a courier is coming", () => client.assert(response.body.courier && response.body.courier.courierId)); %}
+
+### 12. Hand the bag over (409 if the courier is not at the door yet: run 11 again)
 POST http://localhost:8085/api/restaurant-orders/{{orderId}}/hand-over
 Authorization: Bearer {{venueToken}}
 
-> {% client.test("no courier yet", () => client.assert(response.status === 409)); %}
+> {% client.test("picked up", () => client.assert(response.status === 200 && response.body.status === "PICKED_UP")); %}
 
-### 12. Curry Corner is closed: 422
+### 13. Curry Corner is closed: 422
 POST http://localhost:8085/api/restaurant-orders/quote
 Authorization: Bearer {{customerToken}}
 Content-Type: application/json
@@ -107,7 +115,7 @@ Content-Type: application/json
 
 > {% client.test("closed", () => client.assert(response.status === 422)); %}
 
-### 13. Too far: Helsinki centre is ~15 km away: 422
+### 14. Too far: Helsinki centre is 14.7 km away: 422
 POST http://localhost:8085/api/restaurant-orders/quote
 Authorization: Bearer {{customerToken}}
 Content-Type: application/json

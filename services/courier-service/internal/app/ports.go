@@ -22,6 +22,9 @@ type Store interface {
 	// WaitingAssignments returns orders still without a courier, oldest first.
 	WaitingAssignments(ctx context.Context, limit int) ([]*domain.Assignment, error)
 	Pickup(ctx context.Context, id string) (domain.Pickup, error)
+	// SavePickup adds or moves a pickup point. Restaurants arrive this way: their location comes
+	// with their first accepted order (OrderAccepted), so courier-service never calls venue-service.
+	SavePickup(ctx context.Context, p domain.Pickup, kind string) error
 
 	// EventProcessed / MarkEventProcessed remember Kafka eventIds already handled (idempotent consumer).
 	EventProcessed(ctx context.Context, eventID string) (bool, error)

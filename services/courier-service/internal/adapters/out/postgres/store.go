@@ -123,7 +123,7 @@ func (s *Store) Stats(ctx context.Context) (app.StoreStats, error) {
 	return st, err
 }
 
-// SavePickup adds or moves a pickup. Not part of the port: seed data, tests and (later) venue events.
+// SavePickup adds or moves a pickup (restaurants: from order-service's OrderAccepted).
 func (s *Store) SavePickup(ctx context.Context, p domain.Pickup, kind string) error {
 	_, err := s.pool.Exec(ctx,
 		`INSERT INTO pickups (id, name, kind, lat, lng) VALUES ($1, $2, $3, $4, $5)

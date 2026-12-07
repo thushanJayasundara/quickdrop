@@ -25,6 +25,8 @@ browser ──► localhost:3000 (this app)
 | Shop: products with live prices, cart, checkout, live order tracking | CUSTOMER, ADMIN | U2 done |
 | Picker: queue, pick list in walking order, short picks, pack, hand over | PICKER, ADMIN | U3 done |
 | Store ops: stock and expiry, couriers on a live map (Leaflet + OpenStreetMap), waiting orders | PICKER, ADMIN | U4 done |
+| Restaurants: list, menu by category, cart, server price preview with delivery fee, order page with steps (polls every 3 s) | CUSTOMER, ADMIN | R4 done |
+| Kitchen: open/close, New → Preparing → Ready columns, reject with a reason, hand over once the courier is at the door, sold-out switches | VENUE, ADMIN | R4 done |
 
 ## Build plan
 
@@ -35,6 +37,7 @@ browser ──► localhost:3000 (this app)
 | U3 | Picker: queue (to pick + waiting for a courier), pick list in walking order, short picks, pack, hand over to the courier at the door | done |
 | U4 | Store ops: key numbers, live courier map (Leaflet + OpenStreetMap, polling), open orders, stock with sold-out / low / expiring / marked-down flags, reorders (buyers approve) | done |
 | U5 | Docker (nginx serving the app and proxying to the BFF), compose, Playwright end-to-end test (`e2e/`) | done |
+| R4 | Restaurant side: Restaurants, menu + checkout, order progress, Kitchen screen; restaurant e2e test | done |
 
 ## Run
 

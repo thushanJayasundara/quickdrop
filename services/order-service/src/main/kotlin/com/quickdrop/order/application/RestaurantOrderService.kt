@@ -89,6 +89,36 @@ class RestaurantOrderService(
         return orders.update(changed, listOf(OrderEvents.cancelled(changed)), actor.userId)
     }
 
+    // ------------------------------------------------------------------ courier-service (Kafka)
+
+    /**
+     * A courier event for one of our orders. Idempotent twice over: the event id is remembered in
+     * the same transaction as the change, and every domain step ignores news that changes nothing
+     * (a second "assigned", a courier for a cancelled order).
+     */
+    fun onCourierUpdate(u: CourierUpdate): CourierOutcome {
+        if (orders.isProcessed(u.eventId)) return CourierOutcome.DUPLICATE
+        val order = orders.find(u.orderId) ?: run {
+            orders.markProcessed(u.eventId) // not ours (or long gone): nothing to do, ever
+            return CourierOutcome.UNKNOWN_ORDER
+        }
+        val now = clock.instant()
+        val changed = when (u.type) {
+            CourierUpdate.Type.ASSIGNED -> order.courierAssigned(requireNotNull(u.courierId) { "CourierAssigned without courierId" }, u.etaSeconds, now)
+            CourierUpdate.Type.ARRIVED -> order.courierArrived(requireNotNull(u.courierId) { "CourierArrived without courierId" }, now)
+            // the courier can only finish what the kitchen handed over; anything else is stale news
+            CourierUpdate.Type.DELIVERED -> if (order.status == OrderStatus.PICKED_UP) order.delivered(now) else order
+            CourierUpdate.Type.DISPATCH_CANCELLED -> order.courierLost(now)
+        }
+        if (changed == order) {
+            orders.markProcessed(u.eventId)
+            return CourierOutcome.NO_CHANGE
+        }
+        val events = if (changed.status == OrderStatus.DELIVERED) listOf(OrderEvents.delivered(changed)) else emptyList()
+        orders.update(changed, events, COURIER_SERVICE, processedEventId = u.eventId)
+        return CourierOutcome.APPLIED
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private fun price(actor: Actor, b: Basket): PricedBasket {
@@ -123,6 +153,7 @@ class RestaurantOrderService(
     }
 
     companion object {
+        const val COURIER_SERVICE = "courier-service" // "who" in the status history
         val KITCHEN_STATUSES = setOf(OrderStatus.PLACED, OrderStatus.ACCEPTED, OrderStatus.READY)
     }
 }

@@ -273,8 +273,13 @@ services:
         condition: service_started
       venue-service:
         condition: service_started
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully   # its DLQ topic must exist (auto-create is off)
     environment:
       DATABASE_URL: jdbc:postgresql://postgres:5432/order_db
+      KAFKA_BROKERS: kafka:9092
       KEYCLOAK_URL: http://keycloak:8080            # JWKS over the internal network
       EXPECTED_ISSUER: http://localhost:8081/realms/quickdrop
       VENUE_GRPC_ADDR: venue-service:9084           # menu quotes and "which restaurants is this user staff of"

@@ -115,4 +115,18 @@ class PostgresOrderRepositoryIT {
         val mine = order(customer = "bob-${UUID.randomUUID()}")
         assertEquals(listOf(mine.id), repo.byCustomer(mine.customerId, 10).map { it.id })
     }
+
+    @Test
+    fun `a courier event is remembered in the same transaction as the change`() {
+        val placed = order()
+        val accepted = repo.update(placed.accept(t0), emptyList(), "veeti")
+        val eventId = UUID.randomUUID()
+        repo.update(accepted.courierAssigned("c1", 60, t0), emptyList(), "courier-service", processedEventId = eventId)
+        kotlin.test.assertTrue(repo.isProcessed(eventId))
+
+        val other = UUID.randomUUID()
+        kotlin.test.assertFalse(repo.isProcessed(other))
+        repo.markProcessed(other); repo.markProcessed(other) // twice is harmless
+        kotlin.test.assertTrue(repo.isProcessed(other))
+    }
 }

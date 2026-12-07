@@ -100,6 +100,11 @@ data class RestaurantOrder(
         if (status != OrderStatus.ACCEPTED && status != OrderStatus.READY) this
         else copy(courier = CourierInfo(courierId, CourierStatus.AT_PICKUP, null), updatedAt = now)
 
+    /** courier-service gave up on this delivery (no courier, or reassigning): the kitchen waits for a new one. */
+    fun courierLost(now: Instant): RestaurantOrder =
+        if (courier == null || (status != OrderStatus.ACCEPTED && status != OrderStatus.READY)) this
+        else copy(courier = null, updatedAt = now)
+
     private fun cancel(reason: String, by: CancelledBy, now: Instant): RestaurantOrder {
         if (reason.isBlank()) throw OrderException.MissingReason()
         return move(OrderStatus.CANCELLED, "cancel", now).copy(cancelReason = reason.trim().take(200), cancelledBy = by)

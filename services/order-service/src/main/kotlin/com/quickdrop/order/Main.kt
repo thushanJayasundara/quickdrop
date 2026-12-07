@@ -1,16 +1,20 @@
 package com.quickdrop.order
 
 import com.quickdrop.order.adapter.`in`.auth.Keycloak
+import com.quickdrop.order.adapter.`in`.kafka.ConsumerSettings
+import com.quickdrop.order.adapter.`in`.kafka.CourierEventHandler
+import com.quickdrop.order.adapter.`in`.kafka.KafkaEventConsumer
 import com.quickdrop.order.adapter.`in`.web.orderApi
+import com.quickdrop.order.adapter.out.messaging.OutboxRelay
 import com.quickdrop.order.adapter.out.persistence.Database
 import com.quickdrop.order.adapter.out.persistence.PostgresOrderRepository
 import com.quickdrop.order.adapter.out.venue.VenueGrpcClient
+import com.quickdrop.order.application.OrderEvents
 import com.quickdrop.order.application.RestaurantOrderService
 import com.quickdrop.order.config.Config
+import com.quickdrop.order.telemetry.Metrics
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
-import io.micrometer.prometheusmetrics.PrometheusConfig
-import io.micrometer.prometheusmetrics.PrometheusMeterRegistry
 import org.slf4j.LoggerFactory
 import java.net.BindException
 import java.time.Clock
@@ -18,11 +22,11 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlin.system.exitProcess
 
-/** Composition root: builds the adapters, hands them to the use cases, starts the REST API. */
+/** Composition root: builds the adapters, hands them to the use cases, starts REST and the Kafka workers. */
 fun main() {
     val log = LoggerFactory.getLogger("com.quickdrop.order.Main")
     val cfg = Config.fromEnv()
-    val registry = PrometheusMeterRegistry(PrometheusConfig.DEFAULT)
+    val metrics = Metrics()
 
     val db = try {
         Database.connect(cfg.databaseUrl, cfg.databaseUser, cfg.databasePassword).also { it.migrate() }
@@ -35,8 +39,23 @@ fun main() {
 
     val tokenVerifier = Keycloak.verifier(Keycloak.jwks(cfg.jwksUrl), cfg.expectedIssuer)
     val http = embeddedServer(Netty, port = cfg.httpPort) {
-        orderApi(service, { verifier(tokenVerifier) }, registry)
+        orderApi(service, { verifier(tokenVerifier) }, metrics.registry)
     }
+
+    // Kafka: our events out (outbox → restaurant.orders), courier news in (courier.dispatch).
+    val relay = OutboxRelay(
+        db, OutboxRelay.producer(cfg.kafkaBootstrap),
+        topics = mapOf(OrderEvents.AGGREGATE to "restaurant.orders"),
+        interval = cfg.outboxInterval,
+        onPublished = metrics::orderEvent,
+        onFailure = metrics::outboxFailure,
+    )
+    val handler = CourierEventHandler(service)
+    val consumer = KafkaEventConsumer(
+        ConsumerSettings(bootstrapServers = cfg.kafkaBootstrap),
+        handle = { metrics.courierEvent(handler.handle(it).name) },
+        onDeadLetter = metrics::deadLetter,
+    )
 
     try {
         http.start(wait = false)
@@ -48,14 +67,21 @@ fun main() {
         exitProcess(1)
     }
 
+    val relayThread = thread(name = "outbox-relay") { relay.run() }
+    val consumerThread = thread(name = "kafka-courier-dispatch") { consumer.run() }
+
     Runtime.getRuntime().addShutdownHook(thread(start = false, name = "shutdown") {
         log.info("shutting down")
         http.stop(1_000, 5_000)
+        consumer.stop()
+        relay.stop()
+        consumerThread.join(10_000)
+        relayThread.join(10_000)
         venueChannel.shutdown().awaitTermination(5, TimeUnit.SECONDS)
         db.close()
         log.info("stopped")
     })
 
-    log.info("order-service: HTTP {}, venue-service at {}", cfg.httpPort, cfg.venueGrpcAddr)
+    log.info("order-service: HTTP {}, venue-service at {}, kafka {}", cfg.httpPort, cfg.venueGrpcAddr, cfg.kafkaBootstrap)
     Thread.currentThread().join() // the HTTP server runs on its own threads; keep main alive
 }

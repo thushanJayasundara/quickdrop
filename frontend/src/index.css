@@ -140,3 +140,28 @@ h2 .small { font-weight: 400; }
 
 .queue.compact a { grid-template-columns: 5.5rem 1fr auto; font-size: .92rem; }
 .queue.compact .muted { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* restaurants */
+.venue.closed { opacity: .6; }
+.menu-section h2 { text-transform: capitalize; font-size: 1.05rem; margin: 1.25rem 0 .25rem; }
+.menu { list-style: none; padding: 0; margin: 0; }
+.menu li { display: grid; grid-template-columns: 1fr auto auto; gap: .75rem; align-items: center; padding: .6rem 0; border-bottom: 1px solid var(--border); }
+.menu li p { margin: .15rem 0 0; }
+.menu li.sold-out { opacity: .55; }
+.menu .stepper { margin: 0; }
+.price { font-variant-numeric: tabular-nums; }
+.tracking-text { margin: 0; }
+.cart select, .kitchen select { width: 100%; margin: .25rem 0 .5rem; }
+
+/* kitchen */
+.venue-bar { display: flex; align-items: center; gap: .75rem; }
+.venue-bar .badge { margin: 0; }
+.venue-bar button { margin-left: auto; }
+.kitchen-columns { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; align-items: start; margin: 1rem 0; }
+@media (max-width: 900px) { .kitchen-columns { grid-template-columns: 1fr; } }
+.ticket { border: 1px solid var(--border); border-radius: 8px; padding: .6rem .75rem; margin-top: .6rem; }
+.ticket header { display: flex; justify-content: space-between; }
+.ticket ul { margin: .35rem 0; padding-left: 1.1rem; }
+.ticket p { margin: .25rem 0; }
+.actions { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .4rem; }
+.actions input { flex: 1 1 100%; }

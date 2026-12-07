@@ -1,4 +1,5 @@
-// Package kafka consumes fulfillment.orders and hands each event to the application.
+// Package kafka consumes order events (fulfillment.orders, restaurant.orders) and hands each one
+// to the application.
 //
 // Delivery guarantee: AT LEAST ONCE. The offset is committed only after the message was
 // handled (or parked in the dead-letter topic). A crash replays it; the handler is idempotent.
@@ -16,15 +17,16 @@ import (
 	kafkago "github.com/segmentio/kafka-go"
 
 	"github.com/thushanJayasundara/quickdrop/services/courier-service/internal/app"
+	"github.com/thushanJayasundara/quickdrop/services/courier-service/internal/domain"
 )
 
-// Handler is app.Service.HandleOrderEvent.
+// Handler is app.Service.HandleOrderEvent or HandleRestaurantEvent.
 type Handler func(ctx context.Context, e app.OrderEvent) (string, error)
 
 // Settings for the consumer. DLQ topic = <topic>.<group>.dlq, like catalog-service.
 type Settings struct {
 	Brokers  []string
-	Topic    string        // fulfillment.orders
+	Topic    string        // fulfillment.orders or restaurant.orders
 	GroupID  string        // courier-service
 	Attempts int           // tries per message before the DLQ
 	Backoff  time.Duration // doubled after each failed try
@@ -176,12 +178,19 @@ type envelope struct {
 	Payload     json.RawMessage `json:"payload"`
 }
 
-// orderPayload: only the fields courier-service needs from fulfillment's order events.
+// orderPayload: only the fields courier-service needs from the order events.
 type orderPayload struct {
 	OrderID      string `json:"orderId"`
 	StoreID      string `json:"storeId"`
 	CourierID    string `json:"courierId"`
 	CancelReason string `json:"cancelReason"`
+	Reason       string `json:"reason"` // order-service's name for it
+	Pickup       *struct {
+		ID   string  `json:"id"`
+		Name string  `json:"name"`
+		Lat  float64 `json:"lat"`
+		Lng  float64 `json:"lng"`
+	} `json:"pickup"` // restaurant.orders OrderAccepted
 }
 
 func decode(value []byte) (app.OrderEvent, error) {
@@ -201,8 +210,19 @@ func decode(value []byte) (app.OrderEvent, error) {
 	if p.OrderID == "" {
 		p.OrderID = env.AggregateID // the key is the order id too
 	}
-	return app.OrderEvent{EventID: env.EventID, EventType: env.EventType, OrderID: p.OrderID,
-		StoreID: p.StoreID, CourierID: p.CourierID, CancelReason: p.CancelReason}, nil
+	e := app.OrderEvent{EventID: env.EventID, EventType: env.EventType, OrderID: p.OrderID,
+		StoreID: p.StoreID, CourierID: p.CourierID, CancelReason: p.CancelReason}
+	if e.CancelReason == "" {
+		e.CancelReason = p.Reason
+	}
+	if p.Pickup != nil {
+		point, err := domain.NewPoint(p.Pickup.Lat, p.Pickup.Lng)
+		if err != nil {
+			return app.OrderEvent{}, fmt.Errorf("bad pickup location: %w", err)
+		}
+		e.Pickup = &domain.Pickup{ID: p.Pickup.ID, Name: p.Pickup.Name, Point: point}
+	}
+	return e, nil
 }
 
 // sleep waits d or until ctx is cancelled; false means cancelled.

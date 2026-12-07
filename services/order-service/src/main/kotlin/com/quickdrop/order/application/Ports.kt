@@ -25,11 +25,19 @@ interface OrderRepository {
     /** OrderExistsException if the id is taken. */
     fun create(order: RestaurantOrder, events: List<OutboxEvent>, by: String)
     fun find(id: UUID): RestaurantOrder?
-    /** Saves if the stored version is still order.version (ConcurrentChangeException otherwise); returns it with the new version. */
-    fun update(order: RestaurantOrder, events: List<OutboxEvent>, by: String): RestaurantOrder
+    /**
+     * Saves if the stored version is still order.version (ConcurrentChangeException otherwise);
+     * returns it with the new version. [processedEventId]: the Kafka event that caused the change,
+     * remembered in the SAME transaction, so a redelivery can never apply it twice.
+     */
+    fun update(order: RestaurantOrder, events: List<OutboxEvent>, by: String, processedEventId: UUID? = null): RestaurantOrder
     fun byCustomer(customerId: String, limit: Int): List<RestaurantOrder>
     /** Oldest first: the kitchen works in order. */
     fun byVenue(venueId: UUID, statuses: Set<OrderStatus>, limit: Int): List<RestaurantOrder>
+
+    /** Kafka events already handled (idempotent consumer). */
+    fun isProcessed(eventId: UUID): Boolean
+    fun markProcessed(eventId: UUID)
 }
 
 class OrderExistsException(id: UUID) : RuntimeException("order $id already exists")

@@ -27,7 +27,8 @@ done
 # A DLQ per consumer GROUP when several groups read one topic, so their poison never mixes.
 for name in inventory.stock.catalog-service.dlq fulfillment.orders.courier-service.dlq \
             fulfillment.orders.notification-service.dlq courier.dispatch.notification-service.dlq \
-            courier.locations.notification-service.dlq; do
+            courier.locations.notification-service.dlq restaurant.orders.courier-service.dlq \
+            courier.dispatch.order-service.dlq; do
   /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$BOOTSTRAP" \
     --create --if-not-exists --topic "$name" \
     --partitions "$PARTITIONS" --replication-factor 1

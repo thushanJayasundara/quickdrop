@@ -83,9 +83,10 @@ customer address and deliver. `SIMULATOR_SPEEDUP=5` makes them five times faster
 | Direction | Topic | What |
 |---|---|---|
 | in | `fulfillment.orders` (group `courier-service`) | `OrderPacked` → dispatch, `OrderHandedOver` → picked up, `OrderCancelled` → release the courier; others ignored |
+| in | `restaurant.orders` (group `courier-service`) | `OrderAccepted` → save the restaurant as a pickup (location from the event) and dispatch at once, so the courier rides while the kitchen cooks; `OrderPickedUp` → picked up; `OrderCancelled` → release the courier |
 | out | `courier.dispatch` (key = order id) | the events above, through the outbox relay (reliable, in order) |
 | out | `courier.locations` (key = courier id) | `CourierLocationUpdated`, sent directly (best effort, async) |
-| dead letters | `fulfillment.orders.courier-service.dlq` | messages retrying cannot fix, with `dlq.error` / `dlq.original` / `dlq.attempts` headers |
+| dead letters | `fulfillment.orders.courier-service.dlq`, `restaurant.orders.courier-service.dlq` | messages retrying cannot fix, with `dlq.error` / `dlq.original` / `dlq.attempts` headers |
 
 - **Idempotent consumer, two layers:** `processed_events` drops an `eventId` seen before, and every use case is
   idempotent by itself (one assignment per order, a second cancel changes nothing). So a crash between

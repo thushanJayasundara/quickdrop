@@ -115,6 +115,13 @@ func (s *Store) Pickup(_ context.Context, id string) (domain.Pickup, error) {
 	return p, nil
 }
 
+func (s *Store) SavePickup(_ context.Context, p domain.Pickup, _ string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.data.pickups[p.ID] = p
+	return nil
+}
+
 func (s *Store) EventProcessed(_ context.Context, eventID string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

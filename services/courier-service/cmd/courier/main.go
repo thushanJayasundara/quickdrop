@@ -117,6 +117,13 @@ func run(log *slog.Logger) error {
 	}, svc.HandleOrderEvent, log)
 	consumer.OnDeadLetter = telemetry.DeadLetters.Inc
 
+	// Restaurant orders: dispatch when the kitchen accepts, hand-over and cancel like grocery.
+	restaurantConsumer := kafkain.NewConsumer(kafkain.Settings{
+		Brokers: cfg.KafkaBrokers, Topic: "restaurant.orders", GroupID: "courier-service",
+		Attempts: cfg.ConsumerAttempts, Backoff: 200 * time.Millisecond,
+	}, svc.HandleRestaurantEvent, log)
+	restaurantConsumer.OnDeadLetter = telemetry.DeadLetters.Inc
+
 	relay := outbox.NewRelay(store, telemetry.CountingPublisher{Next: publisher}, cfg.OutboxInterval, 100, log)
 
 	sim := simulator.New(svc, simulator.Config{
@@ -126,6 +133,7 @@ func run(log *slog.Logger) error {
 
 	g, ctx := errgroup.WithContext(ctx)
 	g.Go(func() error { return consumer.Run(ctx) })
+	g.Go(func() error { return restaurantConsumer.Run(ctx) })
 	g.Go(func() error {
 		log.Info("outbox relay started", "interval", cfg.OutboxInterval.String(), "brokers", cfg.KafkaBrokers)
 		return relay.Run(ctx)

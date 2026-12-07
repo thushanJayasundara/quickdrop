@@ -164,3 +164,22 @@ func header(m kafkago.Message, key string) string {
 	}
 	return ""
 }
+
+func TestDecodesARestaurantEnvelopeWithItsPickup(t *testing.T) {
+	accepted := []byte(`{"eventId":"0d4f1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a5b","eventType":"OrderAccepted",
+		"aggregateId":"7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d","occurredAt":"2026-12-07T10:00:00Z","version":1,
+		"payload":{"orderId":"7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d","orderType":"RESTAURANT",
+		"pickup":{"id":"bee00000-0000-4000-8000-000000000001","name":"Kuja Burger","lat":60.2941,"lng":25.0412}}}`)
+	e, err := decode(accepted)
+	if err != nil || e.Pickup == nil || e.Pickup.Name != "Kuja Burger" || e.Pickup.Point.Lat != 60.2941 {
+		t.Fatalf("decoded %+v, %v", e, err)
+	}
+	cancelled := []byte(`{"eventId":"0d4f1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a5b","eventType":"OrderCancelled",
+		"aggregateId":"7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d","payload":{"reason":"out of buns"}}`)
+	if e, _ := decode(cancelled); e.CancelReason != "out of buns" || e.OrderID == "" {
+		t.Fatalf("order-service's reason field: %+v", e)
+	}
+	if _, err := decode([]byte(`{"eventId":"x","eventType":"OrderAccepted","payload":{"pickup":{"id":"p","lat":95,"lng":25}}}`)); err == nil {
+		t.Fatal("a pickup off the planet must be refused")
+	}
+}

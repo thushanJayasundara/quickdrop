@@ -9,10 +9,10 @@ export function HomePage() {
   if (!user) {
     return (
       <section className="hero">
-        <h1>Groceries in minutes</h1>
-        <p>quickdrop runs a dark store in Vantaa: order, watch it being picked, follow your courier live.</p>
+        <h1>Groceries and food in minutes</h1>
+        <p>quickdrop runs a dark store in Vantaa and delivers from local restaurants: order, watch it being prepared, follow your courier live.</p>
         <button className="primary" onClick={login}>Log in to start</button>
-        <p className="muted small">Demo users: customer@, picker@, courier@, admin@quickdrop.dev (password: password)</p>
+        <p className="muted small">Demo users: customer@, picker@, courier@, venue@, admin@quickdrop.dev (password: password)</p>
       </section>
     );
   }

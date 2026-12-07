@@ -20,14 +20,19 @@ class InMemoryOrders : OrderRepository {
         orders[order.id] = order; this.events += events; history += Triple(order.id, order.status, by)
     }
     override fun find(id: UUID) = orders[id]
-    override fun update(order: RestaurantOrder, events: List<OutboxEvent>, by: String): RestaurantOrder {
+    val processed = mutableSetOf<UUID>()
+
+    override fun update(order: RestaurantOrder, events: List<OutboxEvent>, by: String, processedEventId: UUID?): RestaurantOrder {
         val stored = orders[order.id] ?: throw OrderNotFoundException(order.id)
         if (stored.version != order.version) throw ConcurrentChangeException(order.id)
         val saved = order.copy(version = order.version + 1)
         orders[order.id] = saved; this.events += events
         if (stored.status != saved.status) history += Triple(order.id, saved.status, by)
+        processedEventId?.let { processed += it }
         return saved
     }
+    override fun isProcessed(eventId: UUID) = eventId in processed
+    override fun markProcessed(eventId: UUID) { processed += eventId }
     override fun byCustomer(customerId: String, limit: Int) = orders.values.filter { it.customerId == customerId }.sortedByDescending { it.createdAt }.take(limit)
     override fun byVenue(venueId: UUID, statuses: Set<OrderStatus>, limit: Int) =
         orders.values.filter { it.venue.id == venueId && it.status in statuses }.sortedBy { it.createdAt }.take(limit)

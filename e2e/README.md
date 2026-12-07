@@ -7,6 +7,8 @@ the gateway, every service, Kafka and the simulated couriers. Nothing is mocked.
 |---|---|
 | an order goes from the shop to a courier | customer orders → picker picks (walking order) and packs → a courier is dispatched and comes to the door → hand-over → the customer's page moved through every stage live, without a reload |
 | store ops shows couriers and orders | the dashboard joins four services and draws the couriers on the map |
+| a restaurant order goes from the menu to a courier | the kitchen opens Kuja Burger → customer orders two cheeseburgers (server price + delivery fee) → kitchen accepts (a courier is dispatched to the restaurant) and marks ready → hand over unlocks only when the courier is at the door → the customer's page shows each step |
+| the kitchen and restaurants are role-checked | a customer cannot open the kitchen, a kitchen user cannot order |
 | pages for staff are closed to a customer | the screen says no, and so does the API (the service checks the role in the token) |
 
 ## Run
@@ -25,9 +27,9 @@ npm run report                    # the HTML report (traces and videos of failur
 
 ## Before a run
 
-- The first test needs a **free simulated courier**. Couriers wait at the store door until a bag
+- The courier tests need a **free simulated courier**. Couriers wait at the store door until a bag
   is handed over, so bags left packed by earlier manual tests keep them busy. If the test stops
-  with "no free courier", open the Picker screen as `picker@quickdrop.dev` and hand those bags over.
+  with "no free courier", hand those bags over on the Picker screen (`picker@`) and any food on the Kitchen screen (`venue@`).
 - The test tops up the milk it buys itself (a small delivery through the inventory API as admin),
   so earlier runs cannot sell it out.
 - Not part of CI: it needs the full stack. CI runs each service's own unit and integration tests.

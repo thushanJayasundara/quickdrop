@@ -37,6 +37,9 @@ dependencies {
 
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.0")
 
+    // messaging: the plain Kafka client (no framework): outbox relay, courier.dispatch consumer + DLQ
+    implementation("org.apache.kafka:kafka-clients:3.9.0")
+
     // gRPC client of venue-service (GetMenuQuote at checkout, GetMyVenues for kitchen actions)
     implementation("io.grpc:grpc-netty-shaded:$grpcVersion")
     implementation("io.grpc:grpc-protobuf:$grpcVersion")
@@ -72,6 +75,7 @@ dependencies {
     testImplementation(platform("org.testcontainers:testcontainers-bom:1.21.4"))
     testImplementation("org.testcontainers:postgresql")
     testImplementation("org.testcontainers:junit-jupiter")
+    testImplementation("org.testcontainers:kafka")
 }
 
 // The venue contract (golden rule 5: it lives in venue-service; clients copy it).
@@ -92,7 +96,7 @@ protobuf {
     }
 }
 
-// Unit tests (fast, no Docker) and integration tests (*IT, real Postgres in Docker)
+// Unit tests (fast, no Docker) and integration tests (*IT, real Postgres and Kafka in Docker)
 // run separately, like user-service's surefire / failsafe split.
 tasks.test {
     useJUnitPlatform()

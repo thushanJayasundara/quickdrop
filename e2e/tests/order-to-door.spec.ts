@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { apiPost, currentStage, daysFromNow, loggedIn, MILK, STORE, USERS } from "./helpers";
+import { apiPost, currentStage, daysFromNow, expectAFreeCourier, loggedIn, MILK, STORE, USERS } from "./helpers";
 
 /**
  * The grocery flow across the whole system, as the people involved see it:
@@ -15,12 +15,7 @@ test("an order goes from the shop to a courier, and the customer watches it live
   // Arrange: the store gets a fresh delivery of milk, so earlier runs cannot have sold it out,
   // and at least one simulated courier must be free to come to the door.
   const admin = await loggedIn(browser, USERS.admin);
-  // Dispatch only uses free couriers with a fresh position (under 2 minutes old) near the store.
-  const map = (await (await admin.request.get(`/api/couriers/map?lat=60.2925&lng=25.044&radius=5000`)).json()) as
-    { status: string; seenAt: string }[];
-  const ready = map.filter((c) => c.status === "AVAILABLE" && Date.now() - Date.parse(c.seenAt) < 60_000);
-  expect(ready.length, "no free courier with a live position near the store: "
-    + "hand over the bags waiting at the door (Picker screen) first").toBeGreaterThan(0);
+  await expectAFreeCourier(admin);
   await apiPost(admin, `/api/inventory/stores/${STORE}/deliveries`,
     { productId: MILK.id, quantity: 4, expiresOn: daysFromNow(10) });
 

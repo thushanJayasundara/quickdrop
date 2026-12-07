@@ -44,19 +44,36 @@ PLACED ─accept─▶ ACCEPTED ─ready─▶ READY ─hand over─▶ PICKED_U
 | `GET /venues/{venueId}?status=PLACED,ACCEPTED` (kitchen screen, oldest first) | its staff, ADMIN |
 | `POST /{id}/accept`, `/ready`, `/hand-over`, `/reject {reason}` | its staff, ADMIN |
 
-## Events (`restaurant.orders`, key = order id, published by the outbox relay in R3)
+## Kafka
 
-`OrderPlaced`, `OrderAccepted` (with the pickup point, so courier-service can dispatch),
-`OrderReady`, `OrderPickedUp`, `OrderDelivered`, `OrderCancelled`.
+**Out:** `restaurant.orders` (key = order id), from the outbox by `OutboxRelay` (claims rows with
+`FOR UPDATE SKIP LOCKED`, marks them published only after Kafka acks: at least once).
+`OrderPlaced`, `OrderAccepted` (with the pickup point: courier-service dispatches from it, and
+learns the restaurant's location this way), `OrderReady`, `OrderPickedUp`, `OrderDelivered`,
+`OrderCancelled`.
+
+**In:** `courier.dispatch` (group `order-service`, DLQ `courier.dispatch.order-service.dlq`).
+Only `orderType = RESTAURANT` is ours (groceries belong to fulfillment):
+
+| Event | The order |
+|---|---|
+| `CourierAssigned` | courier + ETA shown to the kitchen and the customer |
+| `CourierArrived` | courier at the door: the kitchen may hand over |
+| `DeliveryCompleted` | PICKED_UP → DELIVERED (+ `OrderDelivered`) |
+| `DispatchCancelled` | courier gone: the kitchen waits for a new one |
+
+The event id is stored in `processed_events` **in the same transaction** as the order change,
+so a redelivered message never applies twice; stale news (a courier for a cancelled order)
+changes nothing. Broken messages go to the DLQ at once; database hiccups are retried.
 
 ## Run and test
 
 ```bash
 cd services/order-service
 ./gradlew test               # unit: domain, use cases, REST and the gRPC client in memory
-./gradlew integrationTest    # Postgres in Docker (Testcontainers)
-./gradlew run                # needs postgres, keycloak, venue-service
+./gradlew integrationTest    # Postgres and Kafka in Docker (Testcontainers)
+./gradlew run                # needs postgres, kafka, keycloak, venue-service
 ```
 
 `requests.http`: order a burger, see the price preview, the kitchen accepts and marks it ready,
-another customer gets 404, the hand-over is refused until a courier is at the door (R3).
+a simulated courier arrives (courier-service), the kitchen hands over, the courier delivers.

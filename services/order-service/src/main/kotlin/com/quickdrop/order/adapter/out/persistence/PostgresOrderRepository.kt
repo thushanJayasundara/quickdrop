@@ -66,7 +66,7 @@ class PostgresOrderRepository(private val db: Database) : OrderRepository {
 
     override fun find(id: UUID): RestaurantOrder? = db.read { c -> load(c, "WHERE id = ?", listOf(id)).firstOrNull() }
 
-    override fun update(order: RestaurantOrder, events: List<OutboxEvent>, by: String): RestaurantOrder = db.transaction { c ->
+    override fun update(order: RestaurantOrder, events: List<OutboxEvent>, by: String, processedEventId: UUID?): RestaurantOrder = db.transaction { c ->
         // lock the row and read the status we are moving away from (for the history)
         val before = c.prepareStatement("SELECT status FROM orders WHERE id = ? FOR UPDATE").use { st ->
             st.setObject(1, order.id)
@@ -92,7 +92,24 @@ class PostgresOrderRepository(private val db: Database) : OrderRepository {
         if (rows == 0) throw ConcurrentChangeException(order.id)
         if (before != order.status) history(c, order, by)
         events.forEach { insertEvent(c, it) }
+        if (processedEventId != null) markProcessed(c, processedEventId)
         order.copy(version = order.version + 1)
+    }
+
+    override fun isProcessed(eventId: UUID): Boolean = db.read { c ->
+        c.prepareStatement("SELECT 1 FROM processed_events WHERE event_id = ?").use { st ->
+            st.setObject(1, eventId); st.executeQuery().use { it.next() }
+        }
+    }
+
+    override fun markProcessed(eventId: UUID) {
+        db.transaction { c -> markProcessed(c, eventId) }
+    }
+
+    private fun markProcessed(c: Connection, eventId: UUID) {
+        c.prepareStatement("INSERT INTO processed_events (event_id, processed_at) VALUES (?, now()) ON CONFLICT DO NOTHING").use { st ->
+            st.setObject(1, eventId); st.executeUpdate()
+        }
     }
 
     override fun byCustomer(customerId: String, limit: Int): List<RestaurantOrder> =

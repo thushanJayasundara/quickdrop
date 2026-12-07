@@ -12,6 +12,8 @@ data class Config(
     val databasePassword: String,
     val venueGrpcAddr: String,
     val venueDeadline: Duration,
+    val kafkaBootstrap: String,
+    val outboxInterval: Duration,
 ) {
     companion object {
         fun fromEnv(env: Map<String, String> = System.getenv()): Config {
@@ -26,6 +28,8 @@ data class Config(
                 databasePassword = get("DATABASE_PASSWORD", "quickdrop"),
                 venueGrpcAddr = get("VENUE_GRPC_ADDR", "localhost:9084"),
                 venueDeadline = Duration.parse("PT" + get("VENUE_DEADLINE", "2s").uppercase()),
+                kafkaBootstrap = get("KAFKA_BROKERS", "localhost:29092"),
+                outboxInterval = Duration.parse("PT" + get("OUTBOX_INTERVAL", "1s").uppercase()),
             )
         }
     }
