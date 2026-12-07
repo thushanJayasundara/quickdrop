@@ -1,0 +1,85 @@
+server:
+  port: 8080
+  shutdown: graceful
+
+# Where the services live. Locally they run on your machine; in docker-compose the env vars
+# point at the container names (catalog-service:8086, ...).
+quickdrop:
+  services:
+    users: ${USER_SERVICE_URL:http://localhost:8082}
+    catalog: ${CATALOG_SERVICE_URL:http://localhost:8086}
+    replenishment: ${REPLENISHMENT_SERVICE_URL:http://localhost:8087}
+    inventory: ${INVENTORY_SERVICE_URL:http://localhost:8088}
+    fulfillment: ${FULFILLMENT_SERVICE_URL:http://localhost:8089}
+  keycloak:
+    # The browser is sent here to log in: must be the address YOUR browser can open.
+    public-url: ${KEYCLOAK_PUBLIC_URL:http://localhost:8081}
+    # The gateway itself calls this one (token exchange, keys); in Docker: http://keycloak:8080.
+    internal-url: ${KEYCLOAK_INTERNAL_URL:http://localhost:8081}
+
+spring:
+  application:
+    name: bff-gateway
+  security:
+    oauth2:
+      client:
+        registration:
+          keycloak:
+            client-id: bff-gateway
+            client-secret: ${BFF_CLIENT_SECRET:dev-bff-secret-change-me} # local dev secret from the realm file
+            authorization-grant-type: authorization_code
+            redirect-uri: "{baseUrl}/login/oauth2/code/{registrationId}"
+            scope: openid,profile,email
+        provider:
+          keycloak:
+            # Endpoints are listed one by one instead of issuer-uri: with issuer-uri Spring would fetch
+            # the discovery document at startup from the PUBLIC address, which a container cannot reach.
+            authorization-uri: ${quickdrop.keycloak.public-url}/realms/quickdrop/protocol/openid-connect/auth
+            token-uri: ${quickdrop.keycloak.internal-url}/realms/quickdrop/protocol/openid-connect/token
+            jwk-set-uri: ${quickdrop.keycloak.internal-url}/realms/quickdrop/protocol/openid-connect/certs
+            user-info-uri: ${quickdrop.keycloak.internal-url}/realms/quickdrop/protocol/openid-connect/userinfo
+            user-name-attribute: preferred_username
+  cloud:
+    gateway:
+      default-filters:
+        # Adds "Authorization: Bearer <access token>" of the logged-in user, refreshing it when it
+        # has expired (Keycloak access tokens live 5 minutes).
+        - TokenRelay=
+        # The services never need, and should never see, the browser's session cookie.
+        - RemoveRequestHeader=Cookie
+      routes:
+        - id: user-service
+          uri: ${quickdrop.services.users}
+          predicates:
+            - Path=/api/users/**
+        - id: catalog-service
+          uri: ${quickdrop.services.catalog}
+          predicates:
+            - Path=/api/catalog/**
+        - id: replenishment-service
+          uri: ${quickdrop.services.replenishment}
+          predicates:
+            - Path=/api/replenishment/**
+        - id: inventory-service
+          uri: ${quickdrop.services.inventory}
+          predicates:
+            - Path=/api/inventory/**
+        - id: fulfillment-service
+          uri: ${quickdrop.services.fulfillment}
+          predicates:
+            - Path=/api/fulfillment/**
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health, info, prometheus, gateway
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+logging:
+  structured:
+    format:
+      console: ecs
