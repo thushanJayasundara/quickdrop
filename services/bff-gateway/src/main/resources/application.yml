@@ -1,6 +1,14 @@
 server:
   port: 8080
   shutdown: graceful
+  reactive:
+    session:
+      timeout: 30m              # same as Keycloak's idle timeout
+      cookie:
+        name: QD_SESSION
+        http-only: true         # JavaScript cannot read it (XSS cannot steal the session)
+        same-site: lax          # not sent on cross-site POSTs; still sent when Keycloak redirects back
+        secure: ${COOKIE_SECURE:false}   # true behind HTTPS in production
 
 # Where the services live. Locally they run on your machine; in docker-compose the env vars
 # point at the container names (catalog-service:8086, ...).
@@ -20,6 +28,13 @@ quickdrop:
 spring:
   application:
     name: bff-gateway
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+  session:
+    redis:
+      namespace: quickdrop:bff:session
   security:
     oauth2:
       client:
@@ -42,6 +57,15 @@ spring:
   cloud:
     gateway:
       default-filters:
+        # Store the session (with a refreshed token) in Redis before the call goes out.
+        - SaveSession
+        # Per-user token bucket in Redis: 20 requests/s on average, bursts up to 40. Over: 429.
+        - name: RequestRateLimiter
+          args:
+            redis-rate-limiter.replenishRate: ${RATE_LIMIT_PER_SECOND:20}
+            redis-rate-limiter.burstCapacity: ${RATE_LIMIT_BURST:40}
+            redis-rate-limiter.requestedTokens: 1
+            key-resolver: "#{@userKeyResolver}"
         # Adds "Authorization: Bearer <access token>" of the logged-in user, refreshing it when it
         # has expired (Keycloak access tokens live 5 minutes).
         - TokenRelay=

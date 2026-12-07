@@ -1,5 +1,6 @@
 package com.quickdrop.bff.config;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpStatus;
@@ -13,6 +14,8 @@ import org.springframework.security.oauth2.client.oidc.userinfo.OidcUserRequest;
 import org.springframework.security.oauth2.client.registration.ReactiveClientRegistrationRepository;
 import org.springframework.security.oauth2.client.userinfo.ReactiveOAuth2UserService;
 import org.springframework.security.oauth2.client.web.server.DefaultServerOAuth2AuthorizationRequestResolver;
+import org.springframework.security.oauth2.client.web.server.ServerOAuth2AuthorizedClientRepository;
+import org.springframework.security.oauth2.client.web.server.WebSessionServerOAuth2AuthorizedClientRepository;
 import org.springframework.security.oauth2.client.web.server.ServerOAuth2AuthorizationRequestResolver;
 import org.springframework.security.oauth2.client.web.OAuth2AuthorizationRequestCustomizers;
 import org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser;
@@ -20,6 +23,8 @@ import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.security.web.server.SecurityWebFilterChain;
 import org.springframework.security.web.server.ServerAuthenticationEntryPoint;
 import org.springframework.security.web.server.authentication.RedirectServerAuthenticationEntryPoint;
+import org.springframework.security.web.server.authentication.logout.DelegatingServerLogoutHandler;
+import org.springframework.security.web.server.authentication.logout.SecurityContextServerLogoutHandler;
 import org.springframework.security.web.server.csrf.CookieServerCsrfTokenRepository;
 import org.springframework.security.web.server.csrf.CsrfToken;
 import org.springframework.security.web.server.csrf.ServerCsrfTokenRequestAttributeHandler;
@@ -27,6 +32,7 @@ import org.springframework.security.web.server.csrf.XorServerCsrfTokenRequestAtt
 import org.springframework.security.web.server.util.matcher.ServerWebExchangeMatchers;
 import org.springframework.web.server.ServerWebExchange;
 import org.springframework.web.server.WebFilter;
+import org.springframework.web.server.WebSession;
 import reactor.core.publisher.Mono;
 
 import java.nio.charset.StandardCharsets;
@@ -45,6 +51,10 @@ import java.util.Set;
  *   <li>CSRF: a session cookie is sent by the browser automatically, also on requests a
  *       malicious site makes. So every POST/PUT/DELETE must carry the XSRF-TOKEN cookie's value
  *       in the X-XSRF-TOKEN header, which another site cannot read.</li>
+ *   <li>Logout (POST /logout, CSRF protected): clears our session in Redis, then ends the
+ *       Keycloak session too.</li>
+ *   <li>Tokens live in the user's session (Redis), not in this JVM's memory, so any gateway
+ *       instance can relay them.</li>
  * </ul>
  */
 @Configuration
@@ -54,7 +64,9 @@ class SecurityConfig {
     static final String LOGIN_PATH = "/oauth2/authorization/keycloak";
 
     @Bean
-    SecurityWebFilterChain gatewaySecurity(ServerHttpSecurity http, ServerOAuth2AuthorizationRequestResolver pkce) {
+    SecurityWebFilterChain gatewaySecurity(ServerHttpSecurity http, ServerOAuth2AuthorizationRequestResolver pkce,
+                                           @Value("${quickdrop.keycloak.public-url}") String keycloakPublicUrl,
+                                           @Value("${spring.security.oauth2.client.registration.keycloak.client-id}") String clientId) {
         return http
                 .authorizeExchange(ex -> ex
                         .pathMatchers("/actuator/health/**", "/actuator/prometheus").permitAll()
@@ -64,6 +76,12 @@ class SecurityConfig {
                 .csrf(csrf -> csrf
                         .csrfTokenRepository(CookieServerCsrfTokenRepository.withHttpOnlyFalse())
                         .csrfTokenRequestHandler(new SpaCsrfTokenRequestHandler()))
+                .logout(logout -> logout
+                        .logoutHandler(new DelegatingServerLogoutHandler(
+                                new SecurityContextServerLogoutHandler(), // forget who is logged in
+                                // delete the session (and the tokens in it) from Redis
+                                (exchange, auth) -> exchange.getExchange().getSession().flatMap(WebSession::invalidate)))
+                        .logoutSuccessHandler(new KeycloakLogoutSuccessHandler(keycloakPublicUrl, clientId)))
                 .build();
     }
 
@@ -82,6 +100,16 @@ class SecurityConfig {
                 {"title":"Unauthorized","status":401,"detail":"log in first: GET %s"}"""
                 .formatted(LOGIN_PATH).getBytes(StandardCharsets.UTF_8);
         return response.writeWith(Mono.just(response.bufferFactory().wrap(body)));
+    }
+
+    /**
+     * Where a logged-in user's Keycloak tokens are kept: in their WebSession, which Spring Session
+     * stores in Redis. The default would be a map in this JVM, so a second gateway instance (or a
+     * restart) would have a logged-in user without tokens to relay.
+     */
+    @Bean
+    ServerOAuth2AuthorizedClientRepository authorizedClientRepository() {
+        return new WebSessionServerOAuth2AuthorizedClientRepository();
     }
 
     /** Adds PKCE (code_challenge, S256) to every authorization request. */

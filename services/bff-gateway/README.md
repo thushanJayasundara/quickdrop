@@ -18,8 +18,8 @@ browser ──HttpOnly session cookie──▶ bff-gateway :8080 ──Authoriza
 | Step | What | Status |
 |---|---|---|
 | B1 | Login with Keycloak (PKCE), routes with TokenRelay, `/api/me`, 401 JSON for the API, CSRF for the SPA | done |
-| B2 | Logout (Keycloak end session), sessions in Redis (Spring Session), rate limiting per user (Redis) | next |
-| B3 | Dockerfile, compose, CI, Prometheus/Grafana, a small test page with log in / log out | |
+| B2 | Logout (Keycloak end session), sessions in Redis (Spring Session), rate limiting per user (Redis) | done |
+| B3 | Dockerfile, compose, CI, Prometheus/Grafana, a small test page with log in / log out | next |
 
 ## Routes
 
@@ -47,10 +47,23 @@ expires after 5 minutes) and loses the `Cookie` header.
 - Keycloak has two addresses: `KEYCLOAK_PUBLIC_URL` (where the browser logs in, localhost:8081) and
   `KEYCLOAK_INTERNAL_URL` (where the gateway exchanges the code; `http://keycloak:8080` in Docker).
 
+## Sessions, logout, rate limits (B2)
+
+- **Sessions in Redis** (Spring Session, key prefix `quickdrop:bff:session`), and the user's Keycloak
+  tokens are stored **in the session** (`WebSessionServerOAuth2AuthorizedClientRepository`). So any
+  gateway instance can serve any user, and a restart logs nobody out. Cookie `QD_SESSION`:
+  HttpOnly, SameSite=Lax, Secure behind HTTPS (`COOKIE_SECURE=true`), 30 min idle like Keycloak.
+- **Logout:** `POST /logout` (CSRF protected, or any site could log users out). Deletes the session,
+  then ends the Keycloak session too (otherwise "log in" would let the user straight back in).
+  Browser form → 302 to Keycloak; `Accept: application/json` → `{"logoutUrl": …}` for a SPA.
+- **Rate limit per user:** token bucket in Redis, `RATE_LIMIT_PER_SECOND` 20 / `RATE_LIMIT_BURST` 40.
+  Over the limit → **429**; headers `X-RateLimit-Remaining` etc. Per user, not per IP: a store's
+  phones share one IP. If Redis is down, the limiter lets requests through (fails open).
+
 ## Run and test
 
 ```bash
-mvn verify        # unit tests + GatewayIT (no Keycloak needed: the user is simulated)
-mvn spring-boot:run
+mvn verify        # unit tests + GatewayIT + RateLimitIT (Docker for Redis; no Keycloak: users are simulated)
+mvn spring-boot:run   # needs Redis from infra/docker-compose (localhost:6379)
 # then open http://localhost:8080/api/me in the browser → Keycloak login → your name and roles
 ```
