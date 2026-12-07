@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { placeRestaurantOrder, quoteBasket, venueMenu, type Basket, type MenuItem } from "../api/restaurants";
 import { ApiError } from "../api/client";
 import { useCart } from "../shop/cart";
-import { DEMO_ADDRESSES } from "../restaurants/addresses";
+import { DEMO_ADDRESSES, nearestAddressIndex } from "../restaurants/addresses";
 import { formatCents } from "../util/money";
 
 /**
@@ -16,11 +16,12 @@ export function VenuePage() {
   const { venueId = "" } = useParams();
   const navigate = useNavigate();
   const cart = useCart();
-  const [addressIndex, setAddressIndex] = useState(0);
+  const [chosenAddress, setAddressIndex] = useState<number>(); // until chosen: the nearest one
   const [checkout, setCheckout] = useState<{ busy: boolean; error?: string; orderId?: string }>({ busy: false });
 
   const menu = useQuery({ queryKey: ["venue", venueId], queryFn: () => venueMenu(venueId), refetchInterval: 30_000 });
   const venue = menu.data?.venue;
+  const addressIndex = chosenAddress ?? (venue ? nearestAddressIndex(venue) : 0);
   const delivery = DEMO_ADDRESSES[addressIndex];
   const basket: Basket = {
     venueId,

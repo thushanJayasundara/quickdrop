@@ -26,7 +26,7 @@ type Config struct {
 	ConsumerAttempts int           // tries per Kafka message before the DLQ
 
 	SimCouriers int           // fake couriers for the demo (0 = off)
-	SimHome     [2]float64    // lat, lng they cruise around (Vantaa-1)
+	SimHomes    [][2]float64  // lat, lng of the areas they cruise in (the dark stores)
 	SimTick     time.Duration // how often they move
 	SimSpeedup  float64       // faster than real life
 }
@@ -40,7 +40,6 @@ func Load() (Config, error) {
 		AuthEnabled:    env("AUTH_ENABLED", "true") != "false",
 		JWKSURL:        env("JWKS_URL", "http://localhost:8081/realms/quickdrop/protocol/openid-connect/certs"),
 		ExpectedIssuer: env("EXPECTED_ISSUER", "http://localhost:8081/realms/quickdrop"),
-		SimHome:        [2]float64{60.2925, 25.0440},
 	}
 	steps := []func() error{
 		func() (e error) { c.HTTPPort, e = envInt("HTTP_PORT", 8090); return },
@@ -52,6 +51,10 @@ func Load() (Config, error) {
 		func() (e error) { c.SimCouriers, e = envInt("SIMULATOR_COURIERS", 0); return },
 		func() (e error) { c.SimTick, e = envDuration("SIMULATOR_TICK", 2*time.Second); return },
 		func() (e error) { c.SimSpeedup, e = envFloat("SIMULATOR_SPEEDUP", 5); return },
+		func() (e error) {
+			c.SimHomes, e = parsePoints("SIMULATOR_HOMES", env("SIMULATOR_HOMES", DefaultSimHomes))
+			return
+		},
 	}
 	for _, step := range steps {
 		if err = step(); err != nil {
@@ -59,6 +62,33 @@ func Load() (Config, error) {
 		}
 	}
 	return c, nil
+}
+
+// DefaultSimHomes: the three demo dark stores, Vantaa-1 (Tikkurila), Helsinki-1 (Kallio), Espoo-1 (Tapiola).
+const DefaultSimHomes = "60.2925,25.0440;60.1841,24.9510;60.1757,24.8054"
+
+// parsePoints reads "lat,lng;lat,lng;...".
+func parsePoints(key, v string) ([][2]float64, error) {
+	var out [][2]float64
+	for _, part := range strings.Split(v, ";") {
+		if strings.TrimSpace(part) == "" {
+			continue
+		}
+		ll := strings.Split(part, ",")
+		if len(ll) != 2 {
+			return nil, fmt.Errorf("%s must look like 60.29,25.04;60.18,24.95, got %q", key, v)
+		}
+		lat, err1 := strconv.ParseFloat(strings.TrimSpace(ll[0]), 64)
+		lng, err2 := strconv.ParseFloat(strings.TrimSpace(ll[1]), 64)
+		if err1 != nil || err2 != nil || lat < -90 || lat > 90 || lng < -180 || lng > 180 {
+			return nil, fmt.Errorf("%s has an invalid point %q", key, part)
+		}
+		out = append(out, [2]float64{lat, lng})
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("%s needs at least one point", key)
+	}
+	return out, nil
 }
 
 func env(key, fallback string) string {

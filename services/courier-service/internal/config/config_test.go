@@ -23,3 +23,21 @@ func TestBadValuesStopTheStart(t *testing.T) {
 		t.Fatal("want an error for RETRY_INTERVAL=soon")
 	}
 }
+
+func TestSimulatorHomes(t *testing.T) {
+	t.Setenv("SIMULATOR_HOMES", "")
+	c, err := config.Load()
+	if err != nil || len(c.SimHomes) != 3 || c.SimHomes[1] != [2]float64{60.1841, 24.9510} {
+		t.Fatalf("default homes: %v, %v", c.SimHomes, err)
+	}
+	t.Setenv("SIMULATOR_HOMES", " 60.1,24.9 ; 60.2,25.0;")
+	if c, err = config.Load(); err != nil || len(c.SimHomes) != 2 || c.SimHomes[0] != [2]float64{60.1, 24.9} {
+		t.Fatalf("two homes: %v, %v", c.SimHomes, err)
+	}
+	for _, bad := range []string{"60.1", "x,y", "95,25"} {
+		t.Setenv("SIMULATOR_HOMES", bad)
+		if _, err := config.Load(); err == nil {
+			t.Errorf("%q must be refused", bad)
+		}
+	}
+}

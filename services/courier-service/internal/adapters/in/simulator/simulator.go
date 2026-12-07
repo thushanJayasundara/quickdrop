@@ -27,11 +27,11 @@ type Service interface {
 }
 
 type Config struct {
-	Couriers int           // how many fake couriers (0 = simulator off)
-	Home     domain.Point  // they cruise around this point (the demo store)
-	Tick     time.Duration // how often they move and report
-	Speedup  float64       // 5 = five times faster than real life, so a demo takes minutes
-	Seed     int64         // same seed, same routes (tests)
+	Couriers int            // how many fake couriers (0 = simulator off)
+	Homes    []domain.Point // the areas they cruise in (the dark stores); bot n lives in Homes[n % len]
+	Tick     time.Duration  // how often they move and report
+	Speedup  float64        // 5 = five times faster than real life, so a demo takes minutes
+	Seed     int64          // same seed, same routes (tests)
 }
 
 // ArriveWithinMeters: GPS is never exact; this close counts as "there".
@@ -48,6 +48,7 @@ type Simulator struct {
 type bot struct {
 	id, name   string
 	vehicle    domain.Vehicle
+	home       domain.Point // the area this courier works in
 	pos        domain.Point
 	target     domain.Point // where a free courier cruises to
 	dropFor    string       // assignment the dropoff belongs to
@@ -60,13 +61,18 @@ func New(svc Service, cfg Config, log *slog.Logger) *Simulator {
 		cfg.Speedup = 1
 	}
 	s := &Simulator{svc: svc, cfg: cfg, log: log.With("component", "simulator"), rnd: rand.New(rand.NewSource(cfg.Seed))}
+	if len(cfg.Homes) == 0 {
+		cfg.Couriers = 0 // nowhere to cruise: no bots
+	}
 	vehicles := []domain.Vehicle{domain.VehicleBike, domain.VehicleScooter, domain.VehicleCar}
 	for i := range cfg.Couriers {
+		home := cfg.Homes[i%len(cfg.Homes)] // round robin: every area gets its share
 		s.bots = append(s.bots, &bot{
 			id:      BotID(i + 1),
 			name:    fmt.Sprintf("Sim courier %d", i+1),
 			vehicle: vehicles[i%len(vehicles)],
-			pos:     randomAround(s.rnd, cfg.Home, 300, 2500),
+			home:    home,
+			pos:     randomAround(s.rnd, home, 300, 2500),
 		})
 	}
 	return s
@@ -123,27 +129,27 @@ func (s *Simulator) stepBot(ctx context.Context, b *bot, dt time.Duration) error
 	meters := b.vehicle.SpeedMetersPerSecond() * dt.Seconds() * s.cfg.Speedup
 	a, err := s.svc.CurrentAssignment(ctx, b.id)
 	switch {
-	case errors.Is(err, domain.ErrNotFound): // free: cruise near the store, waiting for an order
+	case errors.Is(err, domain.ErrNotFound): // free: cruise in its own area, waiting for an order
 		if b.target == (domain.Point{}) || b.pos.DistanceMeters(b.target) < ArriveWithinMeters {
-			b.target = randomAround(s.rnd, s.cfg.Home, 200, 2500)
+			b.target = randomAround(s.rnd, b.home, 200, 2500)
 		}
 		b.pos = MoveToward(b.pos, b.target, meters)
 	case err != nil:
 		return err
 
-	case a.Status == domain.AssignmentAssigned: // ride to the store
+	case a.Status == domain.AssignmentAssigned: // ride to the pickup (dark store or restaurant)
 		b.pos = MoveToward(b.pos, a.Pickup, meters)
 		if b.pos.DistanceMeters(a.Pickup) <= ArriveWithinMeters {
 			if _, err := s.svc.Arrive(ctx, b.id, a.ID); err != nil {
 				return err
 			}
-			s.log.Info("arrived at the store", "courier", b.name, "order", a.OrderID)
+			s.log.Info("arrived at the pickup", "courier", b.name, "order", a.OrderID, "type", a.OrderType)
 		}
 
-	case a.Status == domain.AssignmentAtPickup: // wait at the door until the store hands over the bag
+	case a.Status == domain.AssignmentAtPickup: // wait at the door until the store or kitchen hands over
 		if b.waitLogged != a.ID {
-			s.log.Info("waiting for the bag: hand over in fulfillment with this courierId",
-				"courier", b.name, "courierId", b.id, "order", a.OrderID)
+			s.log.Info("waiting at the door: hand over on the Picker screen (grocery) or the Kitchen screen (restaurant)",
+				"courier", b.name, "courierId", b.id, "order", a.OrderID, "type", a.OrderType)
 			b.waitLogged = a.ID
 		}
 

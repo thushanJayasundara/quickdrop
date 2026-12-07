@@ -127,7 +127,7 @@ func run(log *slog.Logger) error {
 	relay := outbox.NewRelay(store, telemetry.CountingPublisher{Next: publisher}, cfg.OutboxInterval, 100, log)
 
 	sim := simulator.New(svc, simulator.Config{
-		Couriers: cfg.SimCouriers, Home: domain.Point{Lat: cfg.SimHome[0], Lng: cfg.SimHome[1]},
+		Couriers: cfg.SimCouriers, Homes: homes(cfg.SimHomes),
 		Tick: cfg.SimTick, Speedup: cfg.SimSpeedup, Seed: time.Now().UnixNano(),
 	}, log)
 
@@ -157,6 +157,14 @@ func run(log *slog.Logger) error {
 		return httpServer.Shutdown(shutdownCtx)
 	})
 	return g.Wait()
+}
+
+func homes(points [][2]float64) []domain.Point {
+	out := make([]domain.Point, 0, len(points))
+	for _, p := range points {
+		out = append(out, domain.Point{Lat: p[0], Lng: p[1]})
+	}
+	return out
 }
 
 // openGuard lets everyone in as a local admin and courier. Only when AUTH_ENABLED=false.

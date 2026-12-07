@@ -119,4 +119,26 @@ describe("the shop", () => {
     await waitFor(() => expect(ids).toHaveLength(2));
     expect(ids[1]).toBe(ids[0]);
   });
+
+  it("another store has its own prices, and switching empties the cart", async () => {
+    const KALLIO = "5eed0001-0000-4000-8000-000000000002";
+    fakeBackend({
+      ...catalog,
+      [`/api/catalog/stores/${KALLIO}/products/${MILK}/price`]: [200, {
+        storeId: KALLIO, productId: MILK, name: "Milk 1 l", priceCents: 269, basePriceCents: 269, source: "BASE", label: "base price",
+      }],
+    });
+    renderApp("/shop");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Add Milk 1 l" }));
+    expect(screen.getByLabelText("Milk 1 l in cart")).toHaveTextContent("1");
+
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: /Store/ }), KALLIO);
+
+    expect(await screen.findByRole("heading", { name: "Groceries from Helsinki-1 (Kallio)" })).toBeInTheDocument();
+    expect(await screen.findByText("2,69 €")).toBeInTheDocument();
+    expect(screen.getByText("Your cart is empty.")).toBeInTheDocument();
+    expect(screen.queryByText("Rye bread 500 g")).not.toBeInTheDocument(); // not priced in Kallio: not shown
+    expect(localStorage.getItem("quickdrop.store")).toBe(KALLIO);
+  });
 });

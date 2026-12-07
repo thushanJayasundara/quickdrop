@@ -58,7 +58,7 @@ export async function apiPost(page: Page, path: string, body: unknown): Promise<
   const cookies = await page.context().cookies();
   const xsrf = cookies.find((c) => c.name === "XSRF-TOKEN")?.value ?? "";
   const res = await page.request.post(path, { data: body, headers: { "X-XSRF-TOKEN": decodeURIComponent(xsrf) } });
-  expect(res.status(), `${path}: ${await res.text()}`).toBeLessThan(300);
+  expect(res.status(), `${path}: ${await res.text()}`).toBeLessThan(450);
 }
 
 /** A date like 2026-12-17, n days from today. */

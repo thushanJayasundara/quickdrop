@@ -7,7 +7,8 @@ import { storeQueue, type Order } from "../api/fulfillment";
 import { expiringLots, stockLevels } from "../api/inventory";
 import { approvePurchaseOrder, cancelPurchaseOrder, purchaseOrders, type PurchaseOrder } from "../api/replenishment";
 import { useAuth } from "../auth/auth";
-import { VANTAA_1 } from "../shop/store";
+import { useStore } from "../shop/store";
+import { StorePicker } from "../shop/StorePicker";
 import { buildStockRows, FLAG_TEXT, type StockRow } from "../ops/stockRows";
 import { itemsLabel, LATE_AFTER_MINUTES, shortId } from "../picker/picking";
 import { formatCents } from "../util/money";
@@ -16,7 +17,6 @@ import { formatMinutes, minutesSince } from "../util/time";
 // Leaflet touches `window` at import time and is the biggest dependency: load it only here.
 const CourierMap = lazy(() => import("../ops/CourierMap").then((m) => ({ default: m.CourierMap })));
 
-const STORE = VANTAA_1;
 const MAP_RADIUS = 5000;
 const EXPIRY_DAYS = 3;
 
@@ -30,6 +30,7 @@ export function OpsPage() {
   const { hasRole } = useAuth();
   const isBuyer = hasRole("ADMIN");
   const queryClient = useQueryClient();
+  const [STORE, setStore] = useStore();
 
   const toPick = useQuery({ queryKey: ["queue", STORE.id, "to-pick"], queryFn: () => storeQueue(STORE.id), refetchInterval: 5_000 });
   const atDoor = useQuery({
@@ -67,7 +68,10 @@ export function OpsPage() {
 
   return (
     <div className="ops">
-      <h1>Store ops · {STORE.name}</h1>
+      <div className="page-head">
+        <h1>Store ops · {STORE.name}</h1>
+        <StorePicker store={STORE} onChange={setStore} />
+      </div>
 
       <section className="kpis" aria-label="Key numbers">
         <Kpi label="To pick" value={toPick.data?.length} warn={oldestMin >= LATE_AFTER_MINUTES}
@@ -84,7 +88,7 @@ export function OpsPage() {
         <section className="card" aria-label="Live map">
           <h2>Couriers <span className="muted small">({couriers.data?.length ?? 0} online within {MAP_RADIUS / 1000} km)</span></h2>
           <Suspense fallback={<div className="map muted">Loading the map…</div>}>
-            <CourierMap store={STORE} couriers={couriers.data ?? []} radiusMeters={MAP_RADIUS} />
+            <CourierMap key={STORE.id} store={STORE} couriers={couriers.data ?? []} radiusMeters={MAP_RADIUS} />
           </Suspense>
           <p className="legend small muted"><span className="dot free" /> free <span className="dot busy" /> on a delivery</p>
           {couriers.isError && <p className="error small">Courier positions are not available right now.</p>}

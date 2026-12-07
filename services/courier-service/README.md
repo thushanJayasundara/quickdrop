@@ -66,7 +66,9 @@ no going offline with a bag; no cancel after pickup (that needs a human).
 
 ## Simulator (demo)
 
-`SIMULATOR_COURIERS=5` starts five fake couriers (ids `c0ffee00-0000-4000-8000-00000000000N`) around Vantaa-1.
+`SIMULATOR_COURIERS=9` starts nine fake couriers (ids `c0ffee00-0000-4000-8000-00000000000N`), shared out round robin over
+the areas in `SIMULATOR_HOMES` (`lat,lng;lat,lng;…`, default: the three demo dark stores in Tikkurila, Kallio and Tapiola),
+so every store and the restaurants near it have couriers within the 5 km search radius.
 They use the same use cases as the courier app: cruise while free, ride to the store when assigned, tap
 "arrived", **wait at the door until fulfillment hands over the bag** (with their courier id), ride to an invented
 customer address and deliver. `SIMULATOR_SPEEDUP=5` makes them five times faster than real life.

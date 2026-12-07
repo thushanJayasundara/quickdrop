@@ -5,21 +5,23 @@ import { listProducts, priceIn, type Price, type Product } from "../api/catalog"
 import { placeOrder } from "../api/fulfillment";
 import { ApiError } from "../api/client";
 import { useCart } from "../shop/cart";
-import { VANTAA_1 } from "../shop/store";
+import { useStore } from "../shop/store";
+import { StorePicker } from "../shop/StorePicker";
 import { recentOrders, rememberOrder } from "../shop/recentOrders";
 import { formatCents } from "../util/money";
 
 export function ShopPage() {
   const navigate = useNavigate();
   const cart = useCart();
+  const [store, setStore] = useStore();
   const [checkout, setCheckout] = useState<{ busy: boolean; error?: string; orderId?: string }>({ busy: false });
 
   const products = useQuery({ queryKey: ["products"], queryFn: listProducts });
   // One price call per product, in parallel (a handful of demo products; a real shop would use a batch call).
   const prices = useQueries({
     queries: (products.data ?? []).map((p) => ({
-      queryKey: ["price", VANTAA_1.id, p.id],
-      queryFn: () => priceIn(VANTAA_1.id, p.id),
+      queryKey: ["price", store.id, p.id],
+      queryFn: () => priceIn(store.id, p.id),
       refetchInterval: 30_000, // markdowns change prices during the day
     })),
   });
@@ -37,7 +39,7 @@ export function ShopPage() {
     try {
       const order = await placeOrder({
         orderId,
-        storeId: VANTAA_1.id,
+        storeId: store.id,
         lines: cart.lines.map((l) => ({ productId: l.productId, quantity: l.quantity })),
       });
       rememberOrder(order.id);
@@ -53,7 +55,14 @@ export function ShopPage() {
   return (
     <div className="shop">
       <section>
-        <h1>Groceries from {VANTAA_1.name}</h1>
+        <div className="page-head">
+          <h1>Groceries from {store.name}</h1>
+          <StorePicker store={store} onChange={(id) => {
+            // prices and stock differ per store: start a new cart (and a new order id)
+            if (id !== store.id) { cart.clear(); setCheckout({ busy: false }); }
+            setStore(id);
+          }} />
+        </div>
         {products.isPending || loadingPrices ? <p className="muted">Loading products…</p> : null}
         {products.isError ? <p className="error">Could not load the products.</p> : null}
         <div className="grid">

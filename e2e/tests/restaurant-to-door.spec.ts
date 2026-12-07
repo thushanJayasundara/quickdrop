@@ -17,8 +17,10 @@ test("a restaurant order goes from the menu to a courier", async ({ browser }) =
   // The kitchen opens Kuja Burger and makes sure the cheeseburger is on (earlier runs or a demo may have changed both).
   const kitchen = await loggedIn(browser, USERS.venue);
   await kitchen.getByRole("link", { name: "Kitchen", exact: true }).click();
+  // venue@ works at several restaurants (demo data): wait for the page, then choose Kuja Burger.
+  await expect(kitchen.locator(".venue-bar")).toBeVisible();
   const pickVenue = kitchen.getByRole("combobox", { name: /^Restaurant/ });
-  if (await pickVenue.isVisible()) await pickVenue.selectOption({ label: KUJA.name });
+  if (await pickVenue.count() > 0) await pickVenue.selectOption({ label: KUJA.name });
   await expect(kitchen.locator(".venue-bar")).toContainText(KUJA.name);
   const open = kitchen.getByRole("button", { name: "Open for orders" });
   if (await open.isVisible()) await open.click();
@@ -30,7 +32,8 @@ test("a restaurant order goes from the menu to a courier", async ({ browser }) =
   // The customer orders two cheeseburgers; the total comes from the server, delivery fee included.
   const customer = await loggedIn(browser, USERS.customer);
   await customer.getByRole("link", { name: "Restaurants", exact: true }).click();
-  await customer.getByRole("link", { name: new RegExp(KUJA.name) }).click();
+  // the restaurant tile (not a link to an earlier order there)
+  await customer.locator(`a[href="/restaurants/${KUJA.id}"]`).click();
   const add = customer.getByRole("button", { name: `Add ${CHEESEBURGER.name}` });
   await add.click();
   await add.click();

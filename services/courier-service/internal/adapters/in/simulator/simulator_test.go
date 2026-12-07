@@ -43,7 +43,7 @@ func TestABotDeliversAnOrder(t *testing.T) {
 	store := memory.NewStore(domain.Pickup{ID: "11111111-1111-1111-1111-111111111111", Name: "Vantaa-1", Point: home})
 	svc := app.NewService(store, memory.NewPositions(), app.NoLocationStream{}, app.NoObserver{},
 		app.DefaultConfig(), clock, ids.New, log)
-	sim := simulator.New(svc, simulator.Config{Couriers: 1, Home: home, Speedup: 1, Seed: 42}, log)
+	sim := simulator.New(svc, simulator.Config{Couriers: 1, Homes: []domain.Point{home}, Speedup: 1, Seed: 42}, log)
 	if err := sim.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -84,5 +84,41 @@ func TestABotDeliversAnOrder(t *testing.T) {
 	}
 	if c, _ := store.Courier(ctx, bot); !c.IsFree() {
 		t.Fatalf("bot must be free again, is %v", c.Status)
+	}
+}
+
+// With three areas, the couriers are shared out round robin and each one starts in its own area,
+// so every dark store (and the restaurants near it) has couriers close by.
+func TestCouriersAreSpreadOverTheAreas(t *testing.T) {
+	ctx := context.Background()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	kallio := domain.Point{Lat: 60.1841, Lng: 24.9510}
+	tapiola := domain.Point{Lat: 60.1757, Lng: 24.8054}
+	positions := memory.NewPositions()
+	svc := app.NewService(memory.NewStore(), positions, app.NoLocationStream{}, app.NoObserver{},
+		app.DefaultConfig(), time.Now, ids.New, log)
+	sim := simulator.New(svc, simulator.Config{Couriers: 7, Homes: []domain.Point{home, kallio, tapiola}, Speedup: 1, Seed: 1}, log)
+	if err := sim.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name string
+		at   domain.Point
+		want int
+	}{{"Tikkurila", home, 3}, {"Kallio", kallio, 2}, {"Tapiola", tapiola, 2}} {
+		near, err := positions.NearbyFree(ctx, c.at, 3000, 50)
+		if err != nil || len(near) != c.want {
+			t.Errorf("%s: %d couriers within 3 km, want %d (%v)", c.name, len(near), c.want, err)
+		}
+	}
+}
+
+func TestNoAreaNoCouriers(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	svc := app.NewService(memory.NewStore(), memory.NewPositions(), app.NoLocationStream{}, app.NoObserver{},
+		app.DefaultConfig(), time.Now, ids.New, log)
+	sim := simulator.New(svc, simulator.Config{Couriers: 3, Speedup: 1}, log)
+	if err := sim.Run(context.Background()); err != nil { // returns at once: nothing to run
+		t.Fatal(err)
 	}
 }

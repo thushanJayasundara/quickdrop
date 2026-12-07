@@ -25,6 +25,12 @@ npm run report                    # the HTML report (traces and videos of failur
 
 `E2E_BASE_URL` points the tests elsewhere (default `http://localhost:3000`; `npm run dev` works too).
 
+## Demo data
+
+```bash
+npm run seed   # fills the shelves of the three demo stores through the inventory API (see infra/seed/README.md)
+```
+
 ## Before a run
 
 - The courier tests need a **free simulated courier**. Couriers wait at the store door until a bag

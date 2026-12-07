@@ -2,7 +2,8 @@ import { Link, useNavigate } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { startPicking, storeQueue, type Order } from "../api/fulfillment";
 import { useAuth } from "../auth/auth";
-import { VANTAA_1 } from "../shop/store";
+import { useStore } from "../shop/store";
+import { StorePicker } from "../shop/StorePicker";
 import { formatMinutes, minutesSince } from "../util/time";
 import { actionError, itemsLabel, LATE_AFTER_MINUTES, shortId } from "../picker/picking";
 
@@ -16,15 +17,16 @@ export function PickerPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const [store, setStore] = useStore();
 
   const toPick = useQuery({
-    queryKey: ["queue", VANTAA_1.id, "to-pick"],
-    queryFn: () => storeQueue(VANTAA_1.id),
+    queryKey: ["queue", store.id, "to-pick"],
+    queryFn: () => storeQueue(store.id),
     refetchInterval: REFRESH_MS,
   });
   const atDoor = useQuery({
-    queryKey: ["queue", VANTAA_1.id, "at-door"],
-    queryFn: () => storeQueue(VANTAA_1.id, ["PICKED", "PACKED"]),
+    queryKey: ["queue", store.id, "at-door"],
+    queryFn: () => storeQueue(store.id, ["PICKED", "PACKED"]),
     refetchInterval: REFRESH_MS,
   });
 
@@ -35,12 +37,15 @@ export function PickerPage() {
   const take = useMutation({
     mutationFn: (id: string) => startPicking(id),
     onSuccess: (o) => navigate(`/picker/orders/${o.id}`),
-    onError: () => queryClient.invalidateQueries({ queryKey: ["queue", VANTAA_1.id] }),
+    onError: () => queryClient.invalidateQueries({ queryKey: ["queue", store.id] }),
   });
 
   return (
     <div className="picker">
-      <h1>Picking at {VANTAA_1.name}</h1>
+      <div className="page-head">
+        <h1>Picking at {store.name}</h1>
+        <StorePicker store={store} onChange={setStore} />
+      </div>
 
       <section className="card">
         {mine ? (

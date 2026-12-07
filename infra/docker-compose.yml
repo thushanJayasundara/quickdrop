@@ -306,7 +306,8 @@ services:
       KAFKA_BROKERS: kafka:9092
       JWKS_URL: http://keycloak:8080/realms/quickdrop/protocol/openid-connect/certs
       EXPECTED_ISSUER: http://localhost:8081/realms/quickdrop
-      SIMULATOR_COURIERS: "5"                       # fake couriers around Vantaa-1 for the demo
+      SIMULATOR_COURIERS: "9"                       # fake couriers, shared out over the 3 demo dark stores
+      SIMULATOR_HOMES: "60.2925,25.0440;60.1841,24.9510;60.1757,24.8054"   # Tikkurila; Kallio; Tapiola
       SIMULATOR_SPEEDUP: "5"
     ports:
       - "8090:8090"   # REST + /metrics

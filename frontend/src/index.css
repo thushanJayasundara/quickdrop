@@ -165,3 +165,8 @@ h2 .small { font-weight: 400; }
 .ticket p { margin: .25rem 0; }
 .actions { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .4rem; }
 .actions input { flex: 1 1 100%; }
+
+/* store picker in page headers */
+.page-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .5rem 1rem; }
+.page-head h1 { margin-bottom: .25rem; }
+.store-picker select { margin-left: .25rem; }

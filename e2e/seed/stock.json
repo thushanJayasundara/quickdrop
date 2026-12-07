@@ -1,0 +1,354 @@
+{
+  "stores": [
+    {
+      "id": "11111111-1111-1111-1111-111111111111",
+      "name": "Vantaa-1 (Tikkurila)"
+    },
+    {
+      "id": "5eed0001-0000-4000-8000-000000000002",
+      "name": "Helsinki-1 (Kallio)"
+    },
+    {
+      "id": "5eed0001-0000-4000-8000-000000000003",
+      "name": "Espoo-1 (Tapiola)"
+    }
+  ],
+  "products": [
+    {
+      "productId": "22222222-2222-2222-2222-222222222222",
+      "sku": "MILK-1L",
+      "name": "Milk 1 l",
+      "category": "dairy",
+      "shelfLifeDays": 10,
+      "target": 40
+    },
+    {
+      "productId": "33333333-3333-3333-3333-333333333333",
+      "sku": "RYE-BREAD-500G",
+      "name": "Rye bread 500 g",
+      "category": "bakery",
+      "shelfLifeDays": 4,
+      "target": 25
+    },
+    {
+      "productId": "44444444-4444-4444-4444-444444444444",
+      "sku": "EGGS-10",
+      "name": "Eggs 10 pcs",
+      "category": "dairy",
+      "shelfLifeDays": 28,
+      "target": 40
+    },
+    {
+      "productId": "55555555-5555-5555-5555-555555555555",
+      "sku": "BANANAS-1KG",
+      "name": "Bananas 1 kg",
+      "category": "fruit-veg",
+      "shelfLifeDays": 6,
+      "target": 40
+    },
+    {
+      "productId": "5eed1000-0000-4000-8000-000000000001",
+      "sku": "OAT-DRINK-1L",
+      "name": "Oat drink 1 l",
+      "category": "dairy",
+      "shelfLifeDays": 90,
+      "target": 40
+    },
+    {
+      "productId": "5eed1000-0000-4000-8000-000000000002",
+      "sku": "YOGHURT-NAT-1KG",
+      "name": "Natural yoghurt 1 kg",
+      "category": "dairy",
+      "shelfLifeDays": 21,
+      "target": 40
+    },
+    {
+      "productId": "5eed1000-0000-4000-8000-000000000003",
+      "sku": "BUTTER-500G",
+      "name": "Butter 500 g",
+      "category": "dairy",
+      "shelfLifeDays": 60,
+      "target": 40
+    },
+    {
+      "productId": "5eed1000-0000-4000-8000-000000000004",
+      "sku": "EDAM-SLICED-300G",
+      "name": "Edam cheese slices 300 g",
+      "category": "dairy",
+      "shelfLifeDays": 45,
+      "target": 40
+    },
+    {
+      "productId": "5eed1000-0000-4000-8000-000000000005",
+      "sku": "QUARK-250G",
+      "name": "Quark 250 g",
+      "category": "dairy",
+      "shelfLifeDays": 21,
+      "target": 40
+    },
+    {
+      "productId": "5eed1000-0000-4000-8000-000000000006",
+      "sku": "KARELIAN-PIES-6",
+      "name": "Karelian pies 6 pcs",
+      "category": "bakery",
+      "shelfLifeDays": 5,
+      "target": 25
+    },
+    {
+      "productId": "5eed1000-0000-4000-8000-000000000007",
+      "sku": "TOAST-WHITE-500G",
+      "name": "Toast bread 500 g",
+      "category": "bakery",
+      "shelfLifeDays": 6,
+      "target": 25
+    },
+    {
+      "productId": "5eed1000-0000-4000-8000-000000000008",
+      "sku": "CINNAMON-BUNS-4",
+      "name": "Cinnamon buns 4 pcs",
+      "category": "bakery",
+      "shelfLifeDays": 3,
+      "target": 25
+    },
+    {
+      "productId": "5eed1000-0000-4000-8000-000000000009",
+      "sku": "APPLES-1KG",
+      "name": "Apples 1 kg",
+      "category": "fruit-veg",
+      "shelfLifeDays": 21,
+      "target": 40
+    },
+    {
+      "productId": "5eed1000-0000-4000-8000-000000000010",
+      "sku": "POTATOES-2KG",
+      "name": "Potatoes 2 kg",
+      "category": "fruit-veg",
+      "shelfLifeDays": 30,
+      "target": 40
+    },
+    {
+      "productId": "5eed1000-0000-4000-8000-000000000011",
+      "sku": "TOMATOES-500G",
+      "name": "Tomatoes 500 g",
+      "category": "fruit-veg",
+      "shelfLifeDays": 7,
+      "target": 40
+    },
+    {
+      "productId": "5eed1000-0000-4000-8000-000000000012",
+      "sku": "CUCUMBER",
+      "name": "Cucumber",
+      "category": "fruit-veg",
+      "shelfLifeDays": 7,
+      "target": 40
+    },
+    {
+      "productId": "5eed1000-0000-4000-8000-000000000013",
+      "sku": "CARROTS-1KG",
+      "name": "Carrots 1 kg",
+      "category": "fruit-veg",
+      "shelfLifeDays": 30,
+      "target": 40
+    },
+    {
+      "productId": "5eed1000-0000-4000-8000-000000000014",
+      "sku": "BLUEBERRIES-250G",
+      "name": "Blueberries 250 g",
+      "category": "fruit-veg",
+      "shelfLifeDays": 5,
+      "target": 40
+    },
+    {
+      "productId": "5eed1000-0000-4000-8000-000000000015",
+      "sku": "CHICKEN-FILLET-400G",
+      "name": "Chicken fillet strips 400 g",
+      "category": "meat-fish",
+      "shelfLifeDays": 7,
+      "target": 20
+    },
+    {
+      "productId": "5eed1000-0000-4000-8000-000000000016",
+      "sku": "MINCED-BEEF-400G",
+      "name": "Minced beef 400 g",
+      "category": "meat-fish",
+      "shelfLifeDays": 5,
+      "target": 20
+    },
+    {
+      "productId": "5eed1000-0000-4000-8000-000000000017",
+      "sku": "SALMON-FILLET-300G",
+      "name": "Salmon fillet 300 g",
+      "category": "meat-fish",
+      "shelfLifeDays": 6,
+      "target": 20
+    },
+    {
+      "productId": "5eed1000-0000-4000-8000-000000000018",
+      "sku": "HAM-SLICED-300G",
+      "name": "Ham slices 300 g",
+      "category": "meat-fish",
+      "shelfLifeDays": 21,
+      "target": 20
+    },
+    {
+      "productId": "5eed1000-0000-4000-8000-000000000019",
+      "sku": "OATMEAL-1KG",
+      "name": "Rolled oats 1 kg",
+      "category": "pantry",
+      "shelfLifeDays": 365,
+      "target": 30
+    },
+    {
+      "productId": "5eed1000-0000-4000-8000-000000000020",
+      "sku": "PASTA-500G",
+      "name": "Pasta 500 g",
+      "category": "pantry",
+      "shelfLifeDays": 730,
+      "target": 30
+    },
+    {
+      "productId": "5eed1000-0000-4000-8000-000000000021",
+      "sku": "RICE-1KG",
+      "name": "Jasmine rice 1 kg",
+      "category": "pantry",
+      "shelfLifeDays": 730,
+      "target": 30
+    },
+    {
+      "productId": "5eed1000-0000-4000-8000-000000000022",
+      "sku": "COFFEE-500G",
+      "name": "Coffee, light roast 500 g",
+      "category": "pantry",
+      "shelfLifeDays": 365,
+      "target": 30
+    },
+    {
+      "productId": "5eed1000-0000-4000-8000-000000000023",
+      "sku": "TOMATO-SAUCE-500G",
+      "name": "Tomato sauce 500 g",
+      "category": "pantry",
+      "shelfLifeDays": 540,
+      "target": 30
+    },
+    {
+      "productId": "5eed1000-0000-4000-8000-000000000024",
+      "sku": "RYE-CRISPBREAD",
+      "name": "Rye crispbread 250 g",
+      "category": "pantry",
+      "shelfLifeDays": 365,
+      "target": 30
+    },
+    {
+      "productId": "5eed1000-0000-4000-8000-000000000025",
+      "sku": "MINERAL-WATER-1_5L",
+      "name": "Sparkling water 1.5 l",
+      "category": "drinks",
+      "shelfLifeDays": 365,
+      "target": 48
+    },
+    {
+      "productId": "5eed1000-0000-4000-8000-000000000026",
+      "sku": "ORANGE-JUICE-1L",
+      "name": "Orange juice 1 l",
+      "category": "drinks",
+      "shelfLifeDays": 30,
+      "target": 48
+    },
+    {
+      "productId": "5eed1000-0000-4000-8000-000000000027",
+      "sku": "COLA-1_5L",
+      "name": "Cola 1.5 l",
+      "category": "drinks",
+      "shelfLifeDays": 270,
+      "target": 48
+    },
+    {
+      "productId": "5eed1000-0000-4000-8000-000000000028",
+      "sku": "LINGONBERRY-DRINK-1L",
+      "name": "Lingonberry drink 1 l",
+      "category": "drinks",
+      "shelfLifeDays": 180,
+      "target": 48
+    },
+    {
+      "productId": "5eed1000-0000-4000-8000-000000000029",
+      "sku": "POTATO-CHIPS-275G",
+      "name": "Potato chips 275 g",
+      "category": "snacks",
+      "shelfLifeDays": 120,
+      "target": 30
+    },
+    {
+      "productId": "5eed1000-0000-4000-8000-000000000030",
+      "sku": "LIQUORICE-200G",
+      "name": "Salty liquorice 200 g",
+      "category": "snacks",
+      "shelfLifeDays": 365,
+      "target": 30
+    },
+    {
+      "productId": "5eed1000-0000-4000-8000-000000000031",
+      "sku": "MILK-CHOCOLATE-200G",
+      "name": "Milk chocolate 200 g",
+      "category": "snacks",
+      "shelfLifeDays": 270,
+      "target": 30
+    },
+    {
+      "productId": "5eed1000-0000-4000-8000-000000000032",
+      "sku": "MIXED-NUTS-200G",
+      "name": "Mixed nuts 200 g",
+      "category": "snacks",
+      "shelfLifeDays": 270,
+      "target": 30
+    },
+    {
+      "productId": "5eed1000-0000-4000-8000-000000000033",
+      "sku": "FROZEN-PIZZA",
+      "name": "Frozen pizza 350 g",
+      "category": "frozen",
+      "shelfLifeDays": 270,
+      "target": 20
+    },
+    {
+      "productId": "5eed1000-0000-4000-8000-000000000034",
+      "sku": "FROZEN-BERRIES-1KG",
+      "name": "Frozen berry mix 1 kg",
+      "category": "frozen",
+      "shelfLifeDays": 365,
+      "target": 20
+    },
+    {
+      "productId": "5eed1000-0000-4000-8000-000000000035",
+      "sku": "ICE-CREAM-1L",
+      "name": "Vanilla ice cream 1 l",
+      "category": "frozen",
+      "shelfLifeDays": 365,
+      "target": 20
+    },
+    {
+      "productId": "5eed1000-0000-4000-8000-000000000036",
+      "sku": "DISH-SOAP-500ML",
+      "name": "Dish soap 500 ml",
+      "category": "household",
+      "shelfLifeDays": 3650,
+      "target": 15
+    },
+    {
+      "productId": "5eed1000-0000-4000-8000-000000000037",
+      "sku": "TOILET-PAPER-8",
+      "name": "Toilet paper 8 rolls",
+      "category": "household",
+      "shelfLifeDays": 3650,
+      "target": 15
+    },
+    {
+      "productId": "5eed1000-0000-4000-8000-000000000038",
+      "sku": "DISHWASHER-TABS-40",
+      "name": "Dishwasher tablets 40 pcs",
+      "category": "household",
+      "shelfLifeDays": 3650,
+      "target": 15
+    }
+  ]
+}
