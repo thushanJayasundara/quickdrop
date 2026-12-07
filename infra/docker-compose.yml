@@ -263,6 +263,24 @@ services:
       - "8084:8084"   # REST + /metrics
       - "9084:9084"   # gRPC (order-service asks for menu quotes)
 
+  order-service:
+    profiles: ["apps"]
+    build: ../services/order-service
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_started
+      venue-service:
+        condition: service_started
+    environment:
+      DATABASE_URL: jdbc:postgresql://postgres:5432/order_db
+      KEYCLOAK_URL: http://keycloak:8080            # JWKS over the internal network
+      EXPECTED_ISSUER: http://localhost:8081/realms/quickdrop
+      VENUE_GRPC_ADDR: venue-service:9084           # menu quotes and "which restaurants is this user staff of"
+    ports:
+      - "8085:8085"   # REST + /metrics
+
   courier-service:
     profiles: ["apps"]
     build: ../services/courier-service
@@ -327,6 +345,7 @@ services:
       USER_SERVICE_URL: http://user-service:8082
       CATALOG_SERVICE_URL: http://catalog-service:8086
       VENUE_SERVICE_URL: http://venue-service:8084
+      ORDER_SERVICE_URL: http://order-service:8085
       REPLENISHMENT_SERVICE_URL: http://replenishment-service:8087
       INVENTORY_SERVICE_URL: http://inventory-service:8088
       FULFILLMENT_SERVICE_URL: http://fulfillment-service:8089

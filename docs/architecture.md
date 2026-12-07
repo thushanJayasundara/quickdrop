@@ -141,12 +141,12 @@ Reliability rules:
 
 ### Restaurant order
 
-1. Customer orders: order-service `POST /orders` → `OrderPlaced`.
+1. Customer orders: order-service `POST /api/restaurant-orders` → venue `GetMenuQuote` (gRPC, prices and availability now) → `OrderPlaced`.
 2. Restaurant accepts → `OrderAccepted`.
 3. courier-service assigns the nearest free courier → `CourierAssigned`.
 4. Pickup and delivery → `OrderPickedUp`, `OrderDelivered`.
 
-Restaurant order states: `PLACED → ACCEPTED → COURIER_ASSIGNED → PICKED_UP → DELIVERED`, with `CANCELLED` allowed before pickup.
+Restaurant order states: `PLACED → ACCEPTED → READY → PICKED_UP → DELIVERED`, with `CANCELLED` (customer while placed, kitchen until pickup). The courier (assigned, at the door) is tracked beside the status, from `courier.dispatch`; the bag is handed over only when READY and the courier is at the door.
 
 ### Replenishment loop
 
