@@ -269,7 +269,7 @@ func TestQueueOldestFirst(t *testing.T) {
 	cancelled := w.place(t)
 	_, _ = w.svc.Cancel(ctx, cancelled.ID, "test")
 
-	q, err := w.svc.Queue(ctx, w.store, 10)
+	q, err := w.svc.Queue(ctx, w.store, nil, 10) // nil = the default statuses (waiting to be picked)
 	if err != nil {
 		t.Fatal(err)
 	}
