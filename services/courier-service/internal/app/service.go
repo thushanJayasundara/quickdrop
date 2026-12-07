@@ -26,12 +26,14 @@ func DefaultConfig() Config {
 type Observer interface {
 	Dispatched(outcome string, distanceMeters float64) // outcome: assigned | waiting
 	ClaimLost(reason string)                           // reason: conflict | stale_hint
+	OrderEvent(outcome string)                         // a fulfillment event was handled
 }
 
 type NoObserver struct{}
 
 func (NoObserver) Dispatched(string, float64) {}
 func (NoObserver) ClaimLost(string)           {}
+func (NoObserver) OrderEvent(string)          {}
 
 // Service implements the courier use cases.
 type Service struct {

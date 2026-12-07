@@ -101,7 +101,7 @@ Diagrams: [communication.md](communication.md) (platform map and one grocery ord
 | `replenishment.purchase-orders` | purchaseOrderId | PurchaseOrderCreated, PurchaseOrderReceived |
 | `catalog.prices` | storeId:productId | PriceChanged |
 | `restaurant.orders` | orderId | OrderPlaced, OrderAccepted, OrderPickedUp, OrderDelivered, OrderCancelled |
-| `courier.dispatch` | orderId | CourierAssigned, CourierArrived |
+| `courier.dispatch` | orderId | CourierAssigned, CourierArrived, DeliveryCompleted, DispatchCancelled |
 | `courier.locations` | courierId | CourierLocationUpdated |
 | `user.profiles` | userId | UserRegistered |
 

@@ -43,9 +43,26 @@ no going offline with a bag; no cancel after pickup (that needs a human).
 |---|---|---|
 | K1 | Domain rules and use cases with in-memory adapters, unit tests | done |
 | K2 | Postgres (couriers, assignments, pickups, outbox) + Redis GEO, integration tests, parallel-claim test | done |
-| K3 | Kafka: consume `fulfillment.orders` (idempotent, DLQ), outbox relay to `courier.dispatch`, live `courier.locations` | next |
-| K4 | REST API with Keycloak JWT (COURIER role), retry job, location simulator, metrics | |
+| K3 | Kafka: consume `fulfillment.orders` (idempotent, DLQ), outbox relay to `courier.dispatch`, live `courier.locations` | done |
+| K4 | REST API with Keycloak JWT (COURIER role), retry job, location simulator, metrics | next |
 | K5 | Dockerfile, compose, CI, Prometheus/Grafana, gateway route, requests.http | |
+
+## Kafka
+
+| Direction | Topic | What |
+|---|---|---|
+| in | `fulfillment.orders` (group `courier-service`) | `OrderPacked` → dispatch, `OrderHandedOver` → picked up, `OrderCancelled` → release the courier; others ignored |
+| out | `courier.dispatch` (key = order id) | the events above, through the outbox relay (reliable, in order) |
+| out | `courier.locations` (key = courier id) | `CourierLocationUpdated`, sent directly (best effort, async) |
+| dead letters | `fulfillment.orders.courier-service.dlq` | messages retrying cannot fix, with `dlq.error` / `dlq.original` / `dlq.attempts` headers |
+
+- **Idempotent consumer, two layers:** `processed_events` drops an `eventId` seen before, and every use case is
+  idempotent by itself (one assignment per order, a second cancel changes nothing). So a crash between
+  "handled" and "marked" is harmless.
+- **Retry or park?** Database hiccups are retried 3 times (200 ms, doubling). A broken message, an unknown store,
+  a bag handed to a different courier, or a cancel after pickup can never succeed by waiting: straight to the DLQ.
+- **Why positions skip the outbox:** thousands per minute, each replaced a few seconds later. A database row per
+  position would cost a lot and protect nothing.
 
 ## Storage
 

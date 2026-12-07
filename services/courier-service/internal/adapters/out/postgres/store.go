@@ -81,6 +81,19 @@ func (s *Store) Pickup(ctx context.Context, id string) (domain.Pickup, error) {
 	return p, mapErr(err)
 }
 
+// EventProcessed reports whether this Kafka eventId was handled before.
+func (s *Store) EventProcessed(ctx context.Context, eventID string) (bool, error) {
+	var seen bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM processed_events WHERE event_id = $1)`, eventID).Scan(&seen)
+	return seen, err
+}
+
+// MarkEventProcessed records a handled eventId. Marking twice is fine.
+func (s *Store) MarkEventProcessed(ctx context.Context, eventID string) error {
+	_, err := s.pool.Exec(ctx, `INSERT INTO processed_events (event_id) VALUES ($1) ON CONFLICT DO NOTHING`, eventID)
+	return err
+}
+
 // SavePickup adds or moves a pickup. Not part of the port: seed data, tests and (later) venue events.
 func (s *Store) SavePickup(ctx context.Context, p domain.Pickup, kind string) error {
 	_, err := s.pool.Exec(ctx,

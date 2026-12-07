@@ -22,6 +22,10 @@ type Store interface {
 	// WaitingAssignments returns orders still without a courier, oldest first.
 	WaitingAssignments(ctx context.Context, limit int) ([]*domain.Assignment, error)
 	Pickup(ctx context.Context, id string) (domain.Pickup, error)
+
+	// EventProcessed / MarkEventProcessed remember Kafka eventIds already handled (idempotent consumer).
+	EventProcessed(ctx context.Context, eventID string) (bool, error)
+	MarkEventProcessed(ctx context.Context, eventID string) error
 }
 
 // Tx is one open transaction.

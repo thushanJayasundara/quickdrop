@@ -25,6 +25,7 @@ type data struct {
 	byOrder     map[string]string // order id -> assignment id
 	pickups     map[string]domain.Pickup
 	events      []outbox.Event
+	processed   map[string]bool
 }
 
 var _ app.Store = (*Store)(nil)
@@ -32,7 +33,7 @@ var _ app.Store = (*Store)(nil)
 func NewStore(pickups ...domain.Pickup) *Store {
 	s := &Store{data: data{
 		couriers: map[string]domain.Courier{}, assignments: map[string]domain.Assignment{},
-		byOrder: map[string]string{}, pickups: map[string]domain.Pickup{},
+		byOrder: map[string]string{}, pickups: map[string]domain.Pickup{}, processed: map[string]bool{},
 	}}
 	for _, p := range pickups {
 		s.data.pickups[p.ID] = p
@@ -44,7 +45,7 @@ func (d data) clone() data {
 	c := data{
 		couriers: make(map[string]domain.Courier, len(d.couriers)), assignments: make(map[string]domain.Assignment, len(d.assignments)),
 		byOrder: make(map[string]string, len(d.byOrder)), pickups: d.pickups,
-		events: append([]outbox.Event(nil), d.events...),
+		events: append([]outbox.Event(nil), d.events...), processed: d.processed,
 	}
 	for k, v := range d.couriers {
 		c.couriers[k] = v
@@ -112,6 +113,19 @@ func (s *Store) Pickup(_ context.Context, id string) (domain.Pickup, error) {
 		return domain.Pickup{}, domain.ErrNotFound
 	}
 	return p, nil
+}
+
+func (s *Store) EventProcessed(_ context.Context, eventID string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.data.processed[eventID], nil
+}
+
+func (s *Store) MarkEventProcessed(_ context.Context, eventID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.data.processed[eventID] = true
+	return nil
 }
 
 // Events returns everything written to the outbox (for tests).

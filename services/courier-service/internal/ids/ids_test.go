@@ -21,3 +21,19 @@ func TestNewLooksLikeAVersion4UUID(t *testing.T) {
 		seen[id] = true
 	}
 }
+
+func TestValid(t *testing.T) {
+	for s, want := range map[string]bool{
+		"11111111-1111-1111-1111-111111111111": true,
+		"3F2A0C4E-9B1D-4E5F-8A7B-0C1D2E3F4A5B": true,
+		ids.New():                              true,
+		"":                                     false,
+		"o-1":                                  false,
+		"11111111-1111-1111-1111-11111111111g": false,
+		"111111111-111-1111-1111-111111111111": false,
+	} {
+		if got := ids.Valid(s); got != want {
+			t.Errorf("Valid(%q) = %v, want %v", s, got, want)
+		}
+	}
+}

@@ -234,6 +234,23 @@ func TestDatabaseRefusesTwoActiveDeliveriesForOneCourier(t *testing.T) {
 	}
 }
 
+func TestProcessedEventsRememberEachEventOnce(t *testing.T) {
+	reset(t)
+	ctx := context.Background()
+	id := ids.New()
+	if seen, err := store.EventProcessed(ctx, id); err != nil || seen {
+		t.Fatalf("new event: seen=%v, %v", seen, err)
+	}
+	for range 2 { // marking twice is fine (a replay after a crash)
+		if err := store.MarkEventProcessed(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if seen, err := store.EventProcessed(ctx, id); err != nil || !seen {
+		t.Fatalf("marked event: seen=%v, %v", seen, err)
+	}
+}
+
 // ---------------------------------------------------------------------------- outbox
 
 func TestOutboxPublishesInInsertOrderAndOnlyOnce(t *testing.T) {
