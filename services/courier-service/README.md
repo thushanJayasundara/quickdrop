@@ -44,8 +44,38 @@ no going offline with a bag; no cancel after pickup (that needs a human).
 | K1 | Domain rules and use cases with in-memory adapters, unit tests | done |
 | K2 | Postgres (couriers, assignments, pickups, outbox) + Redis GEO, integration tests, parallel-claim test | done |
 | K3 | Kafka: consume `fulfillment.orders` (idempotent, DLQ), outbox relay to `courier.dispatch`, live `courier.locations` | done |
-| K4 | REST API with Keycloak JWT (COURIER role), retry job, location simulator, metrics | next |
-| K5 | Dockerfile, compose, CI, Prometheus/Grafana, gateway route, requests.http | |
+| K4 | REST API with Keycloak JWT (COURIER role), retry job, location simulator, metrics | done |
+| K5 | Dockerfile, compose, CI, Prometheus/Grafana, gateway route, requests.http | next |
+
+## REST API (port 8090)
+
+| Route | Who | What |
+|---|---|---|
+| `POST /api/couriers/me/online` `{"vehicle":"BIKE"}` | COURIER | start a shift (first time = registration) |
+| `POST /api/couriers/me/offline` | COURIER | end a shift (409 during a delivery) |
+| `PUT /api/couriers/me/location` `{"lat":..,"lng":..}` | COURIER | every few seconds; 204 |
+| `GET /api/couriers/me`, `GET /api/couriers/me/assignment` | COURIER | status, position, active delivery |
+| `POST /api/couriers/me/assignments/{id}/arrived` / `delivered` | COURIER | move the delivery (only your own: 403 otherwise) |
+| `GET /api/couriers/orders/{orderId}/assignment` | PICKER, ADMIN | who is coming for this bag, ETA |
+| `GET /api/couriers/nearby?lat=&lng=&radius=` | PICKER, ADMIN | free couriers, nearest first |
+| `GET /api/couriers/stats` | PICKER, ADMIN | available / busy / offline, waiting orders, oldest wait |
+| `GET /api/couriers/{id}`, `POST /api/couriers/dispatch` | ADMIN | look up a courier; manual dispatch (202 when nobody is free yet) |
+
+"me" is always the token's subject: a courier never sends their own id, so nobody can act as another courier.
+
+## Simulator (demo)
+
+`SIMULATOR_COURIERS=5` starts five fake couriers (ids `c0ffee00-0000-4000-8000-00000000000N`) around Vantaa-1.
+They use the same use cases as the courier app: cruise while free, ride to the store when assigned, tap
+"arrived", **wait at the door until fulfillment hands over the bag** (with their courier id), ride to an invented
+customer address and deliver. `SIMULATOR_SPEEDUP=5` makes them five times faster than real life.
+
+## Metrics (`GET /metrics`)
+
+`courier_dispatch_total{outcome}` (assigned / waiting), `courier_dispatch_pickup_distance_meters`,
+`courier_claims_lost_total{reason}` (conflict / stale_hint), `courier_couriers{status}`, `courier_waiting_orders`,
+`courier_oldest_wait_seconds`, `courier_order_events_total{outcome}`, `courier_dead_letters_total`,
+`courier_dispatch_events_published_total{event}`, `courier_http_request_duration_seconds{route,code}`.
 
 ## Kafka
 

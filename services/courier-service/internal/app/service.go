@@ -147,6 +147,39 @@ func (s *Service) AssignmentForOrder(ctx context.Context, orderID string) (*doma
 	return s.store.AssignmentForOrder(ctx, orderID)
 }
 
+// NearbyFree lists free couriers around a point (the store screen and the ops map).
+func (s *Service) NearbyFree(ctx context.Context, p domain.Point, radiusMeters float64) ([]Candidate, error) {
+	if radiusMeters <= 0 || radiusMeters > 50_000 {
+		radiusMeters = s.cfg.SearchRadiusMeters
+	}
+	return s.positions.NearbyFree(ctx, p, radiusMeters, 50)
+}
+
+// LastPosition is where the courier was last seen (domain.ErrNotFound if never).
+func (s *Service) LastPosition(ctx context.Context, courierID string) (Candidate, error) {
+	return s.positions.Position(ctx, courierID)
+}
+
+// Stats is the dispatch health in numbers: who is free, how many orders wait, for how long.
+type Stats struct {
+	Available, Busy, Offline int
+	Waiting                  int
+	OldestWait               time.Duration
+}
+
+func (s *Service) Stats(ctx context.Context) (Stats, error) {
+	st, err := s.store.Stats(ctx)
+	if err != nil {
+		return Stats{}, err
+	}
+	out := Stats{Available: st.Couriers[domain.CourierAvailable], Busy: st.Couriers[domain.CourierBusy],
+		Offline: st.Couriers[domain.CourierOffline], Waiting: st.Waiting}
+	if !st.OldestWaitingSince.IsZero() {
+		out.OldestWait = max(0, s.now().Sub(st.OldestWaitingSince))
+	}
+	return out, nil
+}
+
 // ------------------------------------------------------------------ dispatch
 
 // DispatchRequest comes from an event: OrderPacked (grocery) or OrderAccepted (restaurant).

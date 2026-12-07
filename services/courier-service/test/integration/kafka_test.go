@@ -1,6 +1,6 @@
 //go:build integration
 
-// End-to-end through a real Kafka (Testcontainers, same image as docker-compose):
+// End-to-end through a real Kafka (Testcontainers):
 // fulfillment's OrderPacked in → courier assigned → CourierAssigned out through the outbox relay.
 package integration
 
@@ -42,7 +42,9 @@ var vantaa1 = domain.Pickup{ID: "11111111-1111-1111-1111-111111111111", Name: "V
 
 func TestMain(m *testing.M) {
 	ctx := context.Background()
-	ctr, err := tckafka.Run(ctx, "apache/kafka:3.8.0", tckafka.WithClusterID("courier-test"))
+	// The Testcontainers Kafka module (v0.45) starts the broker with Confluent's launch script,
+	// so it needs Confluent's single-node image (same Kafka protocol as apache/kafka in compose).
+	ctr, err := tckafka.Run(ctx, "confluentinc/confluent-local:7.5.0", tckafka.WithClusterID("courier-test"))
 	if err != nil {
 		fmt.Println("start kafka:", err)
 		os.Exit(1)

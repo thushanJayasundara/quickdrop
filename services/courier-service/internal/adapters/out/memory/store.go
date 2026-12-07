@@ -128,6 +128,25 @@ func (s *Store) MarkEventProcessed(_ context.Context, eventID string) error {
 	return nil
 }
 
+func (s *Store) Stats(context.Context) (app.StoreStats, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := app.StoreStats{Couriers: map[domain.CourierStatus]int{}}
+	for _, c := range s.data.couriers {
+		st.Couriers[c.Status]++
+	}
+	for _, a := range s.data.assignments {
+		if a.Status != domain.AssignmentWaiting {
+			continue
+		}
+		st.Waiting++
+		if st.OldestWaitingSince.IsZero() || a.CreatedAt.Before(st.OldestWaitingSince) {
+			st.OldestWaitingSince = a.CreatedAt
+		}
+	}
+	return st, nil
+}
+
 // Events returns everything written to the outbox (for tests).
 func (s *Store) Events() []outbox.Event {
 	s.mu.Lock()

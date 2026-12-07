@@ -26,6 +26,16 @@ type Store interface {
 	// EventProcessed / MarkEventProcessed remember Kafka eventIds already handled (idempotent consumer).
 	EventProcessed(ctx context.Context, eventID string) (bool, error)
 	MarkEventProcessed(ctx context.Context, eventID string) error
+
+	// Stats is for the ops dashboard and the metrics gauges.
+	Stats(ctx context.Context) (StoreStats, error)
+}
+
+// StoreStats counts couriers by status and orders still waiting for one.
+type StoreStats struct {
+	Couriers           map[domain.CourierStatus]int
+	Waiting            int
+	OldestWaitingSince time.Time // zero when nobody waits
 }
 
 // Tx is one open transaction.

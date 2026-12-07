@@ -94,6 +94,35 @@ func (s *Store) MarkEventProcessed(ctx context.Context, eventID string) error {
 	return err
 }
 
+// Stats counts couriers by status and the orders waiting for one (two small aggregate queries).
+func (s *Store) Stats(ctx context.Context) (app.StoreStats, error) {
+	st := app.StoreStats{Couriers: map[domain.CourierStatus]int{}}
+	rows, err := s.pool.Query(ctx, `SELECT status, count(*) FROM couriers GROUP BY status`)
+	if err != nil {
+		return st, err
+	}
+	for rows.Next() {
+		var status string
+		var n int
+		if err := rows.Scan(&status, &n); err != nil {
+			rows.Close()
+			return st, err
+		}
+		st.Couriers[domain.CourierStatus(status)] = n
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return st, err
+	}
+	var oldest *time.Time
+	err = s.pool.QueryRow(ctx, `SELECT count(*), min(created_at) FROM assignments WHERE status = 'WAITING'`).
+		Scan(&st.Waiting, &oldest)
+	if oldest != nil {
+		st.OldestWaitingSince = *oldest
+	}
+	return st, err
+}
+
 // SavePickup adds or moves a pickup. Not part of the port: seed data, tests and (later) venue events.
 func (s *Store) SavePickup(ctx context.Context, p domain.Pickup, kind string) error {
 	_, err := s.pool.Exec(ctx,
