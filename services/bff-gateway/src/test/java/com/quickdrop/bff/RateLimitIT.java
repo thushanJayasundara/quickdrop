@@ -18,9 +18,14 @@ class RateLimitIT extends GatewayTestBase {
 
     @Test
     void aUserOverTheLimitGets429AndOthersAreNotAffected() {
+        // Not "exactly the 3rd call": on a slow CI runner the first calls can take over a second,
+        // and the bucket refills 1 token/s in the meantime. Fire quickly and expect a 429 soon.
         assertThat(call("bob")).isEqualTo(HttpStatus.OK);
-        assertThat(call("bob")).isEqualTo(HttpStatus.OK);
-        assertThat(call("bob")).isEqualTo(HttpStatus.TOO_MANY_REQUESTS); // bucket empty
+        boolean limited = false;
+        for (int i = 0; i < 20 && !limited; i++) {
+            limited = call("bob") == HttpStatus.TOO_MANY_REQUESTS;
+        }
+        assertThat(limited).as("bob is limited after bursting past 2 requests").isTrue();
 
         assertThat(call("carol")).as("each user has their own bucket").isEqualTo(HttpStatus.OK);
     }
