@@ -247,6 +247,22 @@ services:
       - "8086:8086"   # REST + /metrics
       - "9086:9086"   # gRPC
 
+  venue-service:
+    profiles: ["apps"]
+    build: ../services/venue-service
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_started
+    environment:
+      DATABASE_URL: jdbc:postgresql://postgres:5432/venue_db
+      KEYCLOAK_URL: http://keycloak:8080            # JWKS over the internal network
+      EXPECTED_ISSUER: http://localhost:8081/realms/quickdrop
+    ports:
+      - "8084:8084"   # REST + /metrics
+      - "9084:9084"   # gRPC (order-service asks for menu quotes)
+
   courier-service:
     profiles: ["apps"]
     build: ../services/courier-service
@@ -310,6 +326,7 @@ services:
       REDIS_HOST: redis
       USER_SERVICE_URL: http://user-service:8082
       CATALOG_SERVICE_URL: http://catalog-service:8086
+      VENUE_SERVICE_URL: http://venue-service:8084
       REPLENISHMENT_SERVICE_URL: http://replenishment-service:8087
       INVENTORY_SERVICE_URL: http://inventory-service:8088
       FULFILLMENT_SERVICE_URL: http://fulfillment-service:8089

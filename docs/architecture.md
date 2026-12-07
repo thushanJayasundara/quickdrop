@@ -27,7 +27,7 @@ Identity is handled by **Keycloak** (users, passwords, roles, tokens). `user-ser
 | keycloak | 8081 | — |
 | user-service | 8082 | — |
 | notification-service | 8083 | — |
-| venue-service | 8084 | — |
+| venue-service | 8084 | 9084 |
 | order-service | 8085 | — |
 | catalog-service | 8086 | 9086 |
 | replenishment-service | 8087 | — |
@@ -91,6 +91,7 @@ Diagrams: [communication.md](communication.md) (platform map and one grocery ord
 | fulfillment → inventory | `ReserveStock`, `CommitReservation`, `ReleaseReservation`, `GetPickLocations` |
 | fulfillment → catalog | `GetPrices` |
 | replenishment → inventory | `GetStockLevels` |
+| order → venue | `GetMenuQuote`, `GetMyVenues` (the customer's / kitchen user's own token is passed on) |
 
 ### Kafka (this happened)
 
@@ -212,7 +213,7 @@ MongoDB: `daily_sales` {storeId, productId, date, qty} · `forecasts` {storeId, 
 
 ### venue_db, order_db, courier_db
 
-- `venues` (id, name, address, lat, lng, is_open, owner_user_id) · `menu_items` (id, venue_id, name, price_cents, available)
+- `venues` (id, name, cuisine, address, lat, lng, is_open, prep_minutes, version) · `menu_items` (id, venue_id, name, description, category, price_cents, available, version) · `venue_staff` (venue_id, user_id) · `venue_invites` (venue_id, email): staff are invited by email and linked to their Keycloak id on their first verified login
 - `orders` (id, customer_id, venue_id, status, subtotal_cents, delivery_fee_cents, delivery_lat, delivery_lng, courier_id, version, created_at) · `order_items` (name_snapshot, unit_price_cents, quantity) · `order_status_history`
 - `couriers` (id, user_id, vehicle, status) · `assignments` (id, order_id, order_type, courier_id, status, assigned_at); live positions in Redis GEO (`GEOADD`, `GEOSEARCH`)
 

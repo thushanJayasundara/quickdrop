@@ -1,0 +1,90 @@
+### venue-service: restaurants, menus, and the staff ownership rule.
+### Needs: infra up, venue-service on :8084 / :9084 (./gradlew run, or compose with --profile apps).
+### Demo: Kuja Burger = bee00000-0000-4000-8000-000000000001, Curry Corner = ...0004 (not ours)
+
+### 1. Log in as the restaurant user (venue@quickdrop.dev)
+POST http://localhost:8081/realms/quickdrop/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=password&client_id=quickdrop-dev-cli&username=venue@quickdrop.dev&password=password
+
+> {% client.global.set("venueToken", response.body.access_token);
+    client.test("venue login", () => client.assert(response.status === 200)); %}
+
+### 2. Log in as a customer
+POST http://localhost:8081/realms/quickdrop/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=password&client_id=quickdrop-dev-cli&username=customer@quickdrop.dev&password=password
+
+> {% client.global.set("customerToken", response.body.access_token);
+    client.test("customer login", () => client.assert(response.status === 200)); %}
+
+### 3. A customer lists the restaurants (open ones first)
+GET http://localhost:8084/api/venues
+Authorization: Bearer {{customerToken}}
+
+> {% client.test("four restaurants", () => client.assert(response.status === 200 && response.body.length >= 4)); %}
+
+### 4. ...and reads a menu
+GET http://localhost:8084/api/venues/bee00000-0000-4000-8000-000000000001
+Authorization: Bearer {{customerToken}}
+
+> {% client.test("Kuja Burger menu", () => client.assert(response.body.venue.name === "Kuja Burger" && response.body.items.length >= 4)); %}
+
+### 5. The kitchen's first login claims its invites: Kuja Burger, Lotus Noodle House, Pizzeria Sole
+GET http://localhost:8084/api/venues/mine
+Authorization: Bearer {{venueToken}}
+
+> {% client.test("three restaurants", () => client.assert(response.status === 200 && response.body.length === 3)); %}
+
+### 6. Fries are sold out (the kitchen "86s" a dish)
+PATCH http://localhost:8084/api/venues/bee00000-0000-4000-8000-000000000001/menu/bee10000-0000-4000-8000-000000000103
+Authorization: Bearer {{venueToken}}
+Content-Type: application/json
+
+{"available": false}
+
+> {% client.test("sold out", () => client.assert(response.status === 200 && response.body.available === false)); %}
+
+### 7. ...and back in stock
+PATCH http://localhost:8084/api/venues/bee00000-0000-4000-8000-000000000001/menu/bee10000-0000-4000-8000-000000000103
+Authorization: Bearer {{venueToken}}
+Content-Type: application/json
+
+{"available": true}
+
+> {% client.test("back", () => client.assert(response.status === 200 && response.body.available === true)); %}
+
+### 8. Someone else's restaurant: 403
+PUT http://localhost:8084/api/venues/bee00000-0000-4000-8000-000000000004/open
+Authorization: Bearer {{venueToken}}
+Content-Type: application/json
+
+{"open": true}
+
+> {% client.test("not ours", () => client.assert(response.status === 403)); %}
+
+### 9. A customer cannot change a menu: 403
+PATCH http://localhost:8084/api/venues/bee00000-0000-4000-8000-000000000001/menu/bee10000-0000-4000-8000-000000000101
+Authorization: Bearer {{customerToken}}
+Content-Type: application/json
+
+{"priceCents": 1}
+
+> {% client.test("customers cannot", () => client.assert(response.status === 403)); %}
+
+### 10. gRPC: a checkout quote (what order-service asks). IntelliJ uses server reflection.
+GRPC localhost:9084/venue.v1.VenueService/GetMenuQuote
+Authorization: Bearer {{customerToken}}
+
+{
+  "venue_id": "bee00000-0000-4000-8000-000000000001",
+  "item_ids": ["bee10000-0000-4000-8000-000000000101", "bee10000-0000-4000-8000-000000000103", "bee10000-0000-4000-8000-000000000201"]
+}
+
+### 11. gRPC: the restaurants of the caller (from the token)
+GRPC localhost:9084/venue.v1.VenueService/GetMyVenues
+Authorization: Bearer {{venueToken}}
+
+{}
