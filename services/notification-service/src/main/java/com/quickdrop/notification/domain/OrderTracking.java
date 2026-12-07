@@ -11,6 +11,10 @@ import java.util.UUID;
  * So every change only moves FORWARD: an older or repeated status changes nothing.
  * That makes applying an event idempotent by itself, without remembering event ids.
  *
+ * <p>The two services' events race each other: courier-service's "assigned" can be read before
+ * fulfillment's "packed" (two topics, two consumers). So a picture can start from either side;
+ * the customer is filled in when the first fulfillment event arrives.
+ *
  * <p>Immutable: every change returns a new value; "no change" returns {@code this}.
  */
 public record OrderTracking(
@@ -26,8 +30,7 @@ public record OrderTracking(
         long version) {
 
     public OrderTracking {
-        Objects.requireNonNull(orderId, "orderId");
-        Objects.requireNonNull(customerId, "customerId");
+        Objects.requireNonNull(orderId, "orderId"); // customerId may be null until fulfillment's first event
         Objects.requireNonNull(orderStatus, "orderStatus");
         Objects.requireNonNull(deliveryStatus, "deliveryStatus");
         Objects.requireNonNull(updatedAt, "updatedAt");
@@ -38,6 +41,20 @@ public record OrderTracking(
         return new OrderTracking(orderId, customerId, storeId, status, DeliveryStatus.NONE, null, null, null, at, 0);
     }
 
+    /** A courier event arrived first: start a picture that does not know its customer yet. */
+    public static OrderTracking startFromDelivery(UUID orderId, Instant at) {
+        return new OrderTracking(orderId, null, null, OrderStatus.PLACED, DeliveryStatus.NONE, null, null, null, at, 0);
+    }
+
+    /** Fills in whose order this is (once; a known customer is never replaced). */
+    public OrderTracking withCustomer(UUID customer, UUID store) {
+        if (customerId != null || customer == null) {
+            return this;
+        }
+        return new OrderTracking(orderId, customer, store, orderStatus, deliveryStatus, courierId, courierEta,
+                courierPosition, updatedAt, version);
+    }
+
     /** fulfillment moved the order on. Older statuses and anything after a cancel are ignored. */
     public OrderTracking withOrderStatus(OrderStatus status, Instant at) {
         if (orderStatus.isFinal() || !status.isAfter(orderStatus)) {
@@ -45,7 +62,7 @@ public record OrderTracking(
         }
         CourierPosition position = status == OrderStatus.CANCELLED ? null : courierPosition;
         return new OrderTracking(orderId, customerId, storeId, status, deliveryStatus, courierId, courierEta,
-                position, at, version);
+                position, latest(at), version);
     }
 
     /** courier-service moved the delivery on. A new courier id and ETA come with ASSIGNED. */
@@ -57,7 +74,7 @@ public record OrderTracking(
         Instant newEta = eta != null ? eta : courierEta;
         CourierPosition position = status.isFinal() ? null : courierPosition; // stop sharing at the end
         return new OrderTracking(orderId, customerId, storeId, orderStatus, status, newCourier, newEta,
-                position, at, version);
+                position, latest(at), version);
     }
 
     /**
@@ -72,12 +89,17 @@ public record OrderTracking(
             return this;
         }
         return new OrderTracking(orderId, customerId, storeId, orderStatus, deliveryStatus, courierId, courierEta,
-                position, position.at(), version);
+                position, latest(position.at()), version);
     }
 
     public OrderTracking withVersion(long newVersion) {
         return new OrderTracking(orderId, customerId, storeId, orderStatus, deliveryStatus, courierId, courierEta,
                 courierPosition, updatedAt, newVersion);
+    }
+
+    /** "Last changed" never goes back, even when an older event changes something. */
+    private Instant latest(Instant at) {
+        return at.isAfter(updatedAt) ? at : updatedAt;
     }
 
     /** One stage for the customer, from both statuses. The most advanced fact wins. */
@@ -117,7 +139,7 @@ public record OrderTracking(
         if (viewer.hasRole("ADMIN") || viewer.hasRole("PICKER")) {
             return true;
         }
-        if (viewer.hasRole("CUSTOMER") && customerId.toString().equals(viewer.subject())) {
+        if (viewer.hasRole("CUSTOMER") && customerId != null && customerId.toString().equals(viewer.subject())) {
             return true;
         }
         return viewer.hasRole("COURIER") && courierId != null && courierId.equals(viewer.subject());

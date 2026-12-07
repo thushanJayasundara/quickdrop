@@ -30,6 +30,9 @@ Every message is the **full picture**, not a diff: a client that missed one is r
 
 - **Only forward.** Events of two topics arrive in any order, and Kafka may repeat one. A status only replaces
   an older one; a cancel is final. So applying an event is idempotent by itself: no event-id table needed.
+- **Nothing is lost when the topics race.** courier-service's "assigned" can be read before fulfillment's
+  "packed" (two topics, two consumers). The picture then starts from the courier side and gets its customer
+  when fulfillment's event arrives. Until then no customer can watch it.
 - **The most advanced fact wins.** "Delivered" from courier-service before "handed over" from fulfillment still
   shows DELIVERED.
 - **Courier privacy.** The courier's position is kept and shown only while they work on this order;
@@ -37,13 +40,28 @@ Every message is the **full picture**, not a diff: a client that missed one is r
 - **Who may watch:** the customer who placed the order, the courier delivering it, store staff (PICKER, ADMIN).
 - **Two consumers, one order:** saves carry a version check; the loser reloads and applies its event again.
 
+## Kafka and Redis
+
+| | What | Why |
+|---|---|---|
+| in | `fulfillment.orders`, `courier.dispatch` (group `notification-service`, from the start) | order and delivery steps |
+| in | `courier.locations` (same group, from the END) | an old position is worthless, so no replay after a deploy |
+| dead letters | `<topic>.notification-service.dlq` | broken messages at once; others after 3 tries (200 ms, 400 ms) |
+| Redis `notify:order:{id}` | the picture as JSON, expires after 24 h | a live view, not a record |
+| Redis `notify:courier:{id}` | which order a courier is delivering | a position event finds its order in one lookup |
+| Redis channel `notify:updates` | every change, to every instance | the instance that handled the event is rarely the one holding the customer's WebSocket |
+
+- **Version check inside Redis:** one Lua script reads the stored version, compares and writes, atomically.
+- **Unlink only your own link:** a late "delivered" for an old job never removes the courier's link to a newer job.
+- **Pub/sub is fire-and-forget**, on purpose: every message is the full picture, and a reconnecting client gets a fresh snapshot.
+
 ## Build plan
 
 | Step | What | Status |
 |---|---|---|
 | N1 | Domain (tracking picture, stages, privacy, access rule) and use cases, unit tests | done |
-| N2 | Redis store (version check) + pub/sub, Kafka consumers for 3 topics with DLQ, integration tests | next |
-| N3 | WebSocket endpoint: JWT at the handshake, subscribe per order, snapshot + live updates, metrics | |
+| N2 | Redis store (version check) + pub/sub, Kafka consumers for 3 topics with DLQ, integration tests | done |
+| N3 | WebSocket endpoint: JWT at the handshake, subscribe per order, snapshot + live updates, metrics | next |
 | N4 | Dockerfile, compose, CI, Prometheus/Grafana, gateway WebSocket route, live panel on the demo page | |
 
 ## Run the tests
@@ -51,4 +69,5 @@ Every message is the **full picture**, not a diff: a client that missed one is r
 ```bash
 cd services/notification-service
 mvn test     # unit + architecture tests, no Docker
+mvn verify   # + integration tests: real Redis and Kafka in Docker (Testcontainers)
 ```

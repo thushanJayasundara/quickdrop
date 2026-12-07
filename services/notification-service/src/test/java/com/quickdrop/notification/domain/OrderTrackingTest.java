@@ -130,6 +130,18 @@ class OrderTrackingTest {
     }
 
     @Test
+    void aPictureStartedByTheCourierSideGetsItsCustomerLater() {
+        OrderTracking t = OrderTracking.startFromDelivery(ORDER, T0)
+                .withDelivery(DeliveryStatus.ASSIGNED, COURIER, t(300), T0);
+        assertFalse(t.canBeWatchedBy(new Viewer(CUSTOMER.toString(), Set.of("CUSTOMER"))), "customer unknown yet");
+
+        t = t.withCustomer(CUSTOMER, STORE).withOrderStatus(OrderStatus.PACKED, t(1));
+        assertTrue(t.canBeWatchedBy(new Viewer(CUSTOMER.toString(), Set.of("CUSTOMER"))));
+        assertEquals(Stage.COURIER_ASSIGNED, t.stage(), "the courier fact is kept");
+        assertSame(t, t.withCustomer(UUID.randomUUID(), STORE), "a known customer is never replaced");
+    }
+
+    @Test
     void positionsMustBeOnEarth() {
         assertThrows(IllegalArgumentException.class, () -> new CourierPosition(91, 25, T0));
         assertThrows(IllegalArgumentException.class, () -> new CourierPosition(60, 181, T0));

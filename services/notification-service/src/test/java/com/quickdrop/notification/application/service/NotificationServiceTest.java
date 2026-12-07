@@ -125,11 +125,18 @@ class NotificationServiceTest {
     }
 
     @Test
-    void courierEventsForUnknownOrdersAreSkipped() {
+    void aCourierEventReadBeforeTheOrderEventIsNotLost() {
+        // two topics, two consumers: courier-service's "assigned" can be read before "packed"
         service.onDispatchEvent(dispatch("CourierAssigned", DeliveryStatus.ASSIGNED, 290, 31));
+        assertThrows(ForbiddenOperationException.class, () -> service.track(customerViewer(), order),
+                "nobody can watch it as a customer before we know whose order it is");
 
-        assertTrue(sent.isEmpty());
-        assertTrue(store.data.isEmpty(), "no picture without a customer to show it to");
+        service.onOrderEvent(orderEvent("OrderPacked", OrderStatus.PACKED, 30));
+
+        TrackingUpdate now = service.track(customerViewer(), order);
+        assertEquals(Stage.COURIER_ASSIGNED, now.stage());
+        assertEquals(COURIER, now.courierId());
+        assertEquals(customer, store.data.get(order).customerId());
     }
 
     @Test

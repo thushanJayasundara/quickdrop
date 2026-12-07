@@ -39,10 +39,12 @@ public class NotificationService implements HandleEventsUseCase, TrackOrderUseCa
 
     @Override
     public void onOrderEvent(OrderEvent e) {
-        // Every fulfillment event carries the customer and the status, so the first event we
-        // see (whatever its type) can start the picture.
+        // Every fulfillment event carries the customer and the status, so the first one we see
+        // (whatever its type) can start the picture, or fill in the customer of a picture that a
+        // courier event started.
         Optional<OrderTracking> after = change(e.orderId(), current -> Optional.of(
-                current.orElseGet(() -> OrderTracking.start(e.orderId(), e.customerId(), e.storeId(), e.status(), e.occurredAt()))
+                current.map(t -> t.withCustomer(e.customerId(), e.storeId()))
+                        .orElseGet(() -> OrderTracking.start(e.orderId(), e.customerId(), e.storeId(), e.status(), e.occurredAt()))
                         .withOrderStatus(e.status(), e.occurredAt())));
         after.filter(t -> !t.followsCourier() && t.courierId() != null)
                 .ifPresent(t -> store.unlinkCourier(t.courierId(), t.orderId()));
@@ -50,8 +52,12 @@ public class NotificationService implements HandleEventsUseCase, TrackOrderUseCa
 
     @Override
     public void onDispatchEvent(DispatchEvent e) {
-        // Restaurant orders and orders from before this service started have no picture: skip.
-        Optional<OrderTracking> after = change(e.orderId(), current -> current.map(t -> t.withDelivery(
+        // Two topics, two consumers: "assigned" may be read before fulfillment's "packed".
+        // Never drop it: start the picture now, the customer is filled in when fulfillment's event
+        // arrives. (A restaurant order's picture without a customer simply expires.)
+        Optional<OrderTracking> after = change(e.orderId(), current -> Optional.of(current
+                .orElseGet(() -> OrderTracking.startFromDelivery(e.orderId(), e.occurredAt()))
+                .withDelivery(
                 e.status(), e.courierId(),
                 e.etaSeconds() == null ? null : e.occurredAt().plusSeconds(e.etaSeconds()),
                 e.occurredAt())));
