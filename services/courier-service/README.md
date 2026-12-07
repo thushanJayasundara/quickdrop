@@ -58,6 +58,7 @@ no going offline with a bag; no cancel after pickup (that needs a human).
 | `POST /api/couriers/me/assignments/{id}/arrived` / `delivered` | COURIER | move the delivery (only your own: 403 otherwise) |
 | `GET /api/couriers/orders/{orderId}/assignment` | PICKER, ADMIN | who is coming for this bag, ETA |
 | `GET /api/couriers/nearby?lat=&lng=&radius=` | PICKER, ADMIN | free couriers, nearest first |
+| `GET /api/couriers/map?lat=&lng=&radius=` | PICKER, ADMIN | every online courier (free and busy) with position, nearest first: the ops live map |
 | `GET /api/couriers/stats` | PICKER, ADMIN | available / busy / offline, waiting orders, oldest wait |
 | `GET /api/couriers/{id}`, `POST /api/couriers/dispatch` | ADMIN | look up a courier; manual dispatch (202 when nobody is free yet) |
 

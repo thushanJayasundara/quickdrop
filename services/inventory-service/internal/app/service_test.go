@@ -307,3 +307,37 @@ func TestUnknownOrderIsNotFound(t *testing.T) {
 		t.Errorf("err = %v, want ErrNotFound", err)
 	}
 }
+
+func TestExpiringLots_SoonestFirstWithDaysLeftAndExpiredIncluded(t *testing.T) {
+	f := newFixture(t, nil)
+	helsinki, _ := time.LoadLocation("Europe/Helsinki")
+	// 23:30 UTC on 3 Dec is already 4 Dec in Helsinki: "today" is the store's day
+	f.now = time.Date(2026, 12, 3, 23, 30, 0, 0, time.UTC)
+	day := func(d int) time.Time { return time.Date(2026, 12, d, 0, 0, 0, 0, time.UTC) }
+	receive := func(storeID, product uuid.UUID, qty int, expires time.Time) {
+		t.Helper()
+		if err := f.svc.Receive(ctx, app.ReceiveCommand{StoreID: storeID, ProductID: product, Quantity: qty,
+			ExpiresOn: expires, RefID: uuid.New()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	receive(store, milk, 4, day(6))      // 2 days left
+	receive(store, bread, 2, day(3))     // expired yesterday (store time)
+	receive(store, milk, 9, day(20))     // far away: not listed
+	receive(uuid.New(), milk, 5, day(4)) // another store: not listed
+
+	lots, err := f.svc.ExpiringLots(ctx, store, helsinki, 3, 0)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lots) != 2 {
+		t.Fatalf("lots = %+v, want 2", lots)
+	}
+	if lots[0].ProductID != bread || lots[0].DaysLeft != -1 || lots[1].ProductID != milk || lots[1].DaysLeft != 2 || lots[1].Quantity != 4 {
+		t.Errorf("lots = %+v; want bread (-1 day) then milk (2 days, 4 items)", lots)
+	}
+	if _, err := f.svc.ExpiringLots(ctx, store, helsinki, -1, 0); !errors.Is(err, app.ErrBadHorizon) {
+		t.Errorf("negative horizon: err = %v, want ErrBadHorizon", err)
+	}
+}

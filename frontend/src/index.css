@@ -114,3 +114,26 @@ progress { width: 100%; height: .6rem; accent-color: var(--accent); }
   .topbar { gap: .75rem; padding: .6rem 1rem; }
   .who > span { display: none; }
 }
+
+/* store ops dashboard */
+.ops { display: grid; gap: 1rem; }
+.ops h1 { margin-bottom: 0; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: .75rem; }
+.kpi p { margin: 0; }
+.kpi-value { font-size: 1.7rem; font-weight: 700; margin: .15rem 0 !important; }
+.kpi.warn { border-color: #d97706; }
+.kpi.warn .kpi-value { color: #d97706; }
+.ops-grid { display: grid; grid-template-columns: 2fr 1fr; gap: 1rem; align-items: start; }
+@media (max-width: 900px) { .ops-grid { grid-template-columns: 1fr; } }
+.map { height: 380px; border-radius: 8px; border: 1px solid var(--border); z-index: 0; }
+div.map.muted { display: grid; place-items: center; }
+.legend { margin: .5rem 0 0; }
+.dot.free { background: #14b8a6; margin-left: .25rem; }
+.dot.busy { background: #f59e0b; margin-left: .75rem; }
+.table { width: 100%; border-collapse: collapse; font-size: .92rem; }
+.table th { text-align: left; font-weight: 600; color: var(--muted); padding: .4rem .5rem; border-bottom: 1px solid var(--border); }
+.table td { padding: .45rem .5rem; border-bottom: 1px solid var(--border); vertical-align: middle; }
+.table tr.attention td:first-child { box-shadow: inset 3px 0 0 #d97706; }
+.table .badge { margin: 0 .25rem 0 0; }
+.actions-cell { display: flex; gap: .4rem; justify-content: flex-end; white-space: nowrap; }
+h2 .small { font-weight: 400; }

@@ -90,3 +90,27 @@ func insertNearExpiryEvent(ctx context.Context, tx pgx.Tx, l app.NearExpiryLot, 
 	}
 	return nil
 }
+
+// ExpiringLots lists lots of one store with stock that expire on or before lastDay, soonest first.
+// A plain read: no locks, no events (the dashboard polls it).
+func (r *Repository) ExpiringLots(ctx context.Context, storeID uuid.UUID, lastDay time.Time, limit int) ([]app.NearExpiryLot, error) {
+	rows, err := r.pool.Query(ctx,
+		`SELECT id, store_id, product_id, quantity, expires_on
+		   FROM stock_lots
+		  WHERE store_id = $1 AND quantity > 0 AND expires_on <= $2
+		  ORDER BY expires_on, id
+		  LIMIT $3`, storeID, lastDay, limit)
+	if err != nil {
+		return nil, fmt.Errorf("query expiring lots: %w", err)
+	}
+	defer rows.Close()
+	var lots []app.NearExpiryLot
+	for rows.Next() {
+		var l app.NearExpiryLot
+		if err := rows.Scan(&l.LotID, &l.StoreID, &l.ProductID, &l.Quantity, &l.ExpiresOn); err != nil {
+			return nil, err
+		}
+		lots = append(lots, l)
+	}
+	return lots, rows.Err()
+}

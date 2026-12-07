@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"time"
 
 	"github.com/thushanJayasundara/quickdrop/services/courier-service/internal/domain"
@@ -158,6 +159,46 @@ func (s *Service) NearbyFree(ctx context.Context, p domain.Point, radiusMeters f
 // LastPosition is where the courier was last seen (domain.ErrNotFound if never).
 func (s *Service) LastPosition(ctx context.Context, courierID string) (Candidate, error) {
 	return s.positions.Position(ctx, courierID)
+}
+
+// MapCourier is one courier on the ops map: who, doing what, and where.
+type MapCourier struct {
+	Courier        domain.Courier
+	Point          domain.Point
+	DistanceMeters float64
+	SeenAt         time.Time
+}
+
+// mapLimit caps the couriers drawn on one map: plenty for a city district, and a bound on
+// the Redis reads one request can cause.
+const mapLimit = 200
+
+// Map lists online couriers around a point, free AND busy, nearest first: the ops dashboard
+// draws them. The status comes from the Store (the truth), the position from Positions.
+// Couriers with no position yet are left out: there is nothing to draw.
+func (s *Service) Map(ctx context.Context, center domain.Point, radiusMeters float64) ([]MapCourier, error) {
+	if radiusMeters <= 0 || radiusMeters > 50_000 {
+		radiusMeters = s.cfg.SearchRadiusMeters
+	}
+	couriers, err := s.store.OnlineCouriers(ctx, mapLimit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]MapCourier, 0, len(couriers))
+	for _, c := range couriers {
+		pos, err := s.positions.Position(ctx, c.ID)
+		if errors.Is(err, domain.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if d := center.DistanceMeters(pos.Point); d <= radiusMeters {
+			out = append(out, MapCourier{Courier: *c, Point: pos.Point, DistanceMeters: d, SeenAt: pos.SeenAt})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].DistanceMeters < out[j].DistanceMeters })
+	return out, nil
 }
 
 // Stats is the dispatch health in numbers: who is free, how many orders wait, for how long.

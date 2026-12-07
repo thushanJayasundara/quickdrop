@@ -230,3 +230,30 @@ func TestNearbyListsFreeCouriersNearestFirst(t *testing.T) {
 		t.Fatalf("nearby: %d %v", res.StatusCode, list)
 	}
 }
+
+func TestMapListsOnlineCouriersForStoreStaffOnly(t *testing.T) {
+	a := newAPI(t)
+	a.online(bea, 60.3025, 25.0440)  // ~1.1 km
+	a.online(aino, 60.2925, 25.0530) // ~500 m
+
+	req, _ := http.NewRequest("GET", a.srv.URL+"/api/couriers/map?lat=60.2925&lng=25.044&radius=3000", nil)
+	req.Header.Set("X-Test-Sub", picker.sub)
+	req.Header.Set("X-Test-Roles", picker.roles)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var list []map[string]any
+	_ = json.NewDecoder(res.Body).Decode(&list)
+	if res.StatusCode != 200 || len(list) != 2 || list[0]["courierId"] != aino.sub || list[0]["status"] != "AVAILABLE" {
+		t.Fatalf("map: %d %v", res.StatusCode, list)
+	}
+
+	if code, _ := a.call(aino, "GET", "/api/couriers/map?lat=60.2925&lng=25.044", nil); code != 403 {
+		t.Fatalf("a courier must not see the map: %d", code)
+	}
+	if code, _ := a.call(picker, "GET", "/api/couriers/map?lat=x&lng=25.044", nil); code != 400 {
+		t.Fatalf("bad lat: %d", code)
+	}
+}

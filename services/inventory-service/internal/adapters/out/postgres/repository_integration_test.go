@@ -414,3 +414,25 @@ func TestLateCommitNeverTakesStockPromisedToAnotherOrder(t *testing.T) {
 		t.Errorf("status %s; a refused late pack must roll back", got.Status)
 	}
 }
+
+func TestExpiringLotsIsAReadOnlyListSoonestFirst(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	milk, bread := uuid.New(), uuid.New()
+	w.receive(t, milk, 4, 2)  // expires in 2 days
+	w.receive(t, bread, 1, 1) // expires tomorrow
+	w.receive(t, milk, 9, 20) // far away
+
+	lots, err := w.svc.ExpiringLots(ctx, w.store, time.UTC, 3, 0)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lots) != 2 || lots[0].ProductID != bread || lots[0].DaysLeft != 1 || lots[1].ProductID != milk || lots[1].DaysLeft != 2 {
+		t.Fatalf("lots = %+v; want bread (1 day) then milk (2 days)", lots)
+	}
+	// read only: the near-expiry job still reports them
+	if n, err := w.svc.ReportNearExpiry(ctx, time.UTC, 3, 1000); err != nil || n < 2 {
+		t.Fatalf("report after listing: %d %v", n, err)
+	}
+}

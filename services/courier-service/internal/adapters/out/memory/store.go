@@ -147,6 +147,24 @@ func (s *Store) Stats(context.Context) (app.StoreStats, error) {
 	return st, nil
 }
 
+// OnlineCouriers returns couriers that are not offline, by id.
+func (s *Store) OnlineCouriers(_ context.Context, limit int) ([]*domain.Courier, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []*domain.Courier
+	for _, c := range s.data.couriers {
+		if c.Status != domain.CourierOffline {
+			cp := c
+			out = append(out, &cp)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
 // Events returns everything written to the outbox (for tests).
 func (s *Store) Events() []outbox.Event {
 	s.mu.Lock()

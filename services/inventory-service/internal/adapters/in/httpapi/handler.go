@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -19,6 +20,7 @@ import (
 type Handler struct {
 	svc *app.Service
 	log *slog.Logger
+	loc *time.Location // the store's time zone: decides what "today" is for expiry dates
 }
 
 // Guard returns middleware that lets a request through only for the given roles
@@ -27,8 +29,11 @@ type Guard func(roles ...string) func(http.Handler) http.Handler
 
 // New builds the router. Go 1.22+ routing understands methods and {path} variables,
 // so no web framework is needed. Each route says which roles may use it.
-func New(svc *app.Service, log *slog.Logger, guard Guard) http.Handler {
-	h := &Handler{svc: svc, log: log}
+func New(svc *app.Service, log *slog.Logger, guard Guard, loc *time.Location) http.Handler {
+	if loc == nil {
+		loc = time.UTC
+	}
+	h := &Handler{svc: svc, log: log, loc: loc}
 	if guard == nil {
 		guard = func(...string) func(http.Handler) http.Handler {
 			return func(next http.Handler) http.Handler { return next }
@@ -40,6 +45,8 @@ func New(svc *app.Service, log *slog.Logger, guard Guard) http.Handler {
 		guard("ADMIN", "PICKER")(http.HandlerFunc(h.stockLevels)))
 	mux.Handle("POST /api/inventory/stores/{storeId}/deliveries",
 		guard("ADMIN")(http.HandlerFunc(h.receive)))
+	mux.Handle("GET /api/inventory/stores/{storeId}/lots",
+		guard("ADMIN", "PICKER")(http.HandlerFunc(h.expiringLots)))
 	mux.Handle("GET /api/inventory/orders/{orderId}/reservation",
 		guard("ADMIN", "PICKER")(http.HandlerFunc(h.reservation)))
 	return mux
@@ -50,6 +57,14 @@ type stockLevel struct {
 	OnHand    int    `json:"onHand"`
 	Reserved  int    `json:"reserved"`
 	Available int    `json:"available"`
+}
+
+type expiringLot struct {
+	LotID     string `json:"lotId"`
+	ProductID string `json:"productId"`
+	Quantity  int    `json:"quantity"`
+	ExpiresOn string `json:"expiresOn"` // "2026-12-09"
+	DaysLeft  int    `json:"daysLeft"`  // 0 = today, negative = already expired
 }
 
 type deliveryRequest struct {
@@ -107,6 +122,33 @@ func (h *Handler) stockLevels(w http.ResponseWriter, r *http.Request) {
 		levels = append(levels, stockLevel{it.ProductID.String(), it.OnHand, it.Reserved, it.Available()})
 	}
 	writeJSON(w, http.StatusOK, levels)
+}
+
+// GET /api/inventory/stores/{storeId}/lots?expiringWithinDays=3  (default 3, max 60)
+func (h *Handler) expiringLots(w http.ResponseWriter, r *http.Request) {
+	storeID, ok := h.pathID(w, r, "storeId")
+	if !ok {
+		return
+	}
+	days := 3
+	if v := r.URL.Query().Get("expiringWithinDays"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			problem(w, http.StatusBadRequest, "Bad Request", "expiringWithinDays must be a whole number")
+			return
+		}
+		days = n
+	}
+	lots, err := h.svc.ExpiringLots(r.Context(), storeID, h.loc, days, 0)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	out := make([]expiringLot, 0, len(lots))
+	for _, l := range lots {
+		out = append(out, expiringLot{l.LotID.String(), l.ProductID.String(), l.Quantity, l.ExpiresOn.Format(time.DateOnly), l.DaysLeft})
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // POST /api/inventory/stores/{storeId}/deliveries
@@ -180,6 +222,8 @@ func (h *Handler) pathID(w http.ResponseWriter, r *http.Request, name string) (u
 // so the React app handles errors from every service the same way.
 func (h *Handler) fail(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, app.ErrBadHorizon):
+		problem(w, http.StatusBadRequest, "Bad Request", err.Error())
 	case errors.Is(err, domain.ErrInvalidQuantity), errors.Is(err, domain.ErrInvalidExpiry):
 		problem(w, http.StatusUnprocessableEntity, "Business rule violated", err.Error())
 	case errors.Is(err, app.ErrNotFound), errors.Is(err, app.ErrUnknownStore):

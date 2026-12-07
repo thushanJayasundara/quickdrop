@@ -478,3 +478,36 @@ func TestGoOnlineRegistersOnceAndKeepsTheVehicle(t *testing.T) {
 		t.Fatalf("second online: %+v %v", c, err)
 	}
 }
+
+func TestMapShowsFreeAndBusyCouriersNearestFirst(t *testing.T) {
+	f := newFixture(t)
+	f.online("far", near(0.02, 0))    // ~2.2 km
+	f.online("busy", near(0, 0.009))  // ~500 m, will take the order
+	f.online("near", near(0, 0.0045)) // ~250 m
+	f.online("gone", near(0.001, 0))  // goes offline: not on the map
+	if _, err := f.svc.GoOffline(f.ctx, "gone"); err != nil {
+		t.Fatal(err)
+	}
+	f.dispatch("order-1") // the nearest free courier ("near") gets it
+
+	got, err := f.svc.Map(f.ctx, vantaa1.Point, 3000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	status := map[string]domain.CourierStatus{}
+	for _, m := range got {
+		ids = append(ids, m.Courier.ID)
+		status[m.Courier.ID] = m.Courier.Status
+	}
+	if len(ids) != 3 || ids[0] != "near" || ids[1] != "busy" || ids[2] != "far" {
+		t.Fatalf("map = %v, want near, busy, far (nearest first, offline left out)", ids)
+	}
+	if status["near"] != domain.CourierBusy || status["busy"] != domain.CourierAvailable {
+		t.Fatalf("status = %v; the map must show who is on a delivery", status)
+	}
+
+	if got, _ := f.svc.Map(f.ctx, vantaa1.Point, 1000); len(got) != 2 {
+		t.Fatalf("1 km radius: %d couriers, want 2", len(got))
+	}
+}

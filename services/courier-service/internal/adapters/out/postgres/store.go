@@ -295,13 +295,38 @@ func (s *Store) ProcessOutboxBatch(ctx context.Context, limit int,
 const courierColumns = `id, name, vehicle, status, assignment_id, version, updated_at`
 
 func getCourier(ctx context.Context, q querier, id string) (*domain.Courier, error) {
+	c, err := scanCourier(q.QueryRow(ctx, `SELECT `+courierColumns+` FROM couriers WHERE id = $1`, id))
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return c, nil
+}
+
+// OnlineCouriers returns couriers that are not offline, by id (the live map).
+func (s *Store) OnlineCouriers(ctx context.Context, limit int) ([]*domain.Courier, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT `+courierColumns+` FROM couriers WHERE status <> 'OFFLINE' ORDER BY id LIMIT $1`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("query online couriers: %w", err)
+	}
+	defer rows.Close()
+	var out []*domain.Courier
+	for rows.Next() {
+		c, err := scanCourier(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func scanCourier(row pgx.Row) (*domain.Courier, error) {
 	var c domain.Courier
 	var vehicle, status string
 	var assignmentID *string
-	err := q.QueryRow(ctx, `SELECT `+courierColumns+` FROM couriers WHERE id = $1`, id).
-		Scan(&c.ID, &c.Name, &vehicle, &status, &assignmentID, &c.Version, &c.UpdatedAt)
-	if err != nil {
-		return nil, mapErr(err)
+	if err := row.Scan(&c.ID, &c.Name, &vehicle, &status, &assignmentID, &c.Version, &c.UpdatedAt); err != nil {
+		return nil, err
 	}
 	c.Vehicle, c.Status, c.AssignmentID = domain.Vehicle(vehicle), domain.CourierStatus(status), deref(assignmentID)
 	return &c, nil

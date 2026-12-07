@@ -50,6 +50,7 @@ Health (`grpc.health.v1`) and reflection are open, so `grpcurl -plaintext localh
 | Method | Path | Roles |
 |---|---|---|
 | GET | `/api/inventory/stores/{storeId}/stock?productId=...` | ADMIN, PICKER |
+| GET | `/api/inventory/stores/{storeId}/lots?expiringWithinDays=3` | ADMIN, PICKER (read only: lots with stock that expire within N store days, expired ones included, `daysLeft` < 0) |
 | POST | `/api/inventory/stores/{storeId}/deliveries` | ADMIN |
 | GET | `/api/inventory/orders/{orderId}/reservation` | ADMIN, PICKER |
 | GET | `/healthz` | public |

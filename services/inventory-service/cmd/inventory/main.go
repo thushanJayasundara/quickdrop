@@ -105,7 +105,7 @@ func run(log *slog.Logger) error {
 
 	httpMux := http.NewServeMux()
 	httpMux.Handle("GET /metrics", promhttp.Handler()) // scraped by Prometheus
-	httpMux.Handle("/", httpapi.New(svc, log, guard))
+	httpMux.Handle("/", httpapi.New(svc, log, guard, cfg.StoreLocation))
 	httpServer := &http.Server{
 		Addr:              fmt.Sprintf(":%d", cfg.HTTPPort),
 		Handler:           httpMux,

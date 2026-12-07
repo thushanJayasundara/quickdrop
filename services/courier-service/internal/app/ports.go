@@ -29,6 +29,10 @@ type Store interface {
 
 	// Stats is for the ops dashboard and the metrics gauges.
 	Stats(ctx context.Context) (StoreStats, error)
+
+	// OnlineCouriers returns up to limit couriers that are not OFFLINE (free or on a delivery),
+	// for the live map on the ops dashboard.
+	OnlineCouriers(ctx context.Context, limit int) ([]*domain.Courier, error)
 }
 
 // StoreStats counts couriers by status and orders still waiting for one.

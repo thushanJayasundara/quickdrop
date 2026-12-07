@@ -58,6 +58,7 @@ func New(svc *app.Service, log *slog.Logger, guard Guard) http.Handler {
 	// store screen and ops dashboard
 	mux.Handle("GET /api/couriers/orders/{orderId}/assignment", route(store, h.assignmentForOrder))
 	mux.Handle("GET /api/couriers/nearby", route(store, h.nearby))
+	mux.Handle("GET /api/couriers/map", route(store, h.courierMap))
 	mux.Handle("GET /api/couriers/stats", route(store, h.stats))
 	mux.Handle("GET /api/couriers/{courierId}", route(admins, h.courier))
 	mux.Handle("POST /api/couriers/dispatch", route(admins, h.dispatch)) // manual dispatch (demos, restaurant orders later)
@@ -114,6 +115,19 @@ type assignmentResponse struct {
 
 type nearbyResponse struct {
 	CourierID      string    `json:"courierId"`
+	Lat            float64   `json:"lat"`
+	Lng            float64   `json:"lng"`
+	DistanceMeters int       `json:"distanceMeters"`
+	SeenAt         time.Time `json:"seenAt"`
+}
+
+// mapCourierResponse is one courier on the ops map.
+type mapCourierResponse struct {
+	CourierID      string    `json:"courierId"`
+	Name           string    `json:"name"`
+	Vehicle        string    `json:"vehicle"`
+	Status         string    `json:"status"` // AVAILABLE or BUSY
+	AssignmentID   string    `json:"assignmentId,omitempty"`
 	Lat            float64   `json:"lat"`
 	Lng            float64   `json:"lng"`
 	DistanceMeters int       `json:"distanceMeters"`
@@ -271,6 +285,35 @@ func (h *Handler) stats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, statsResponse{st.Available, st.Busy, st.Offline, st.Waiting, st.OldestWait.Seconds()})
+}
+
+// GET /api/couriers/map?lat=60.2925&lng=25.044&radius=5000  every online courier, free and busy
+func (h *Handler) courierMap(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	lat, err1 := strconv.ParseFloat(q.Get("lat"), 64)
+	lng, err2 := strconv.ParseFloat(q.Get("lng"), 64)
+	if err1 != nil || err2 != nil {
+		problem(w, http.StatusBadRequest, "Bad Request", "lat and lng query parameters are required numbers")
+		return
+	}
+	center, err := domain.NewPoint(lat, lng)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	radius, _ := strconv.ParseFloat(q.Get("radius"), 64) // 0 = the dispatch radius
+	list, err := h.svc.Map(r.Context(), center, radius)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	out := make([]mapCourierResponse, 0, len(list))
+	for _, m := range list {
+		c := m.Courier
+		out = append(out, mapCourierResponse{c.ID, c.Name, string(c.Vehicle), string(c.Status), c.AssignmentID,
+			m.Point.Lat, m.Point.Lng, int(m.DistanceMeters + 0.5), m.SeenAt})
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // GET /api/couriers/{courierId}

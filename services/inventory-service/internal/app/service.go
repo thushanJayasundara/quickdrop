@@ -171,11 +171,48 @@ func (s *Service) ReportNearExpiry(ctx context.Context, loc *time.Location, hori
 		return 0, fmt.Errorf("horizon must not be negative, got %d", horizonDays)
 	}
 	now := s.now()
-	y, m, d := now.In(loc).Date()
-	today := time.Date(y, m, d, 0, 0, 0, 0, time.UTC) // a date, stored like lot expiry dates
+	today := storeDay(now, loc)
 	lots, err := s.repo.ReportLotsNearExpiry(ctx, today, today.AddDate(0, 0, horizonDays), now, limit)
 	if err != nil {
 		return 0, fmt.Errorf("report lots near expiry: %w", err)
 	}
 	return len(lots), nil
+}
+
+// ExpiringLot is one lot on the ops dashboard: sell it first, mark it down or take it off the shelf.
+type ExpiringLot struct {
+	NearExpiryLot
+	DaysLeft int // 0 = expires today, negative = already expired (take it off the shelf)
+}
+
+// ExpiringLots lists the lots of a store with stock left that expire within days store days,
+// soonest first, including lots already past their date. Read only: unlike ReportNearExpiry it
+// writes no events, so the dashboard can ask as often as it likes.
+func (s *Service) ExpiringLots(ctx context.Context, storeID uuid.UUID, loc *time.Location, days, limit int) ([]ExpiringLot, error) {
+	if days < 0 || days > 60 {
+		return nil, ErrBadHorizon
+	}
+	if limit <= 0 || limit > 500 {
+		limit = 200
+	}
+	today := storeDay(s.now(), loc)
+	lots, err := s.repo.ExpiringLots(ctx, storeID, today.AddDate(0, 0, days), limit)
+	if err != nil {
+		return nil, fmt.Errorf("expiring lots: %w", err)
+	}
+	out := make([]ExpiringLot, len(lots))
+	for i, l := range lots {
+		out[i] = ExpiringLot{NearExpiryLot: l, DaysLeft: int(l.ExpiresOn.Sub(today).Hours() / 24)}
+	}
+	return out, nil
+}
+
+// storeDay is today's date in the store's time zone, as a UTC midnight like lot expiry dates.
+// "Today" in Helsinki starts at 22:00 UTC the evening before.
+func storeDay(now time.Time, loc *time.Location) time.Time {
+	if loc == nil {
+		loc = time.UTC
+	}
+	y, m, d := now.In(loc).Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
 }

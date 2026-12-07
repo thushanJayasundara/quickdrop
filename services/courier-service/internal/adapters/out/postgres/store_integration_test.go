@@ -407,3 +407,22 @@ func TestParallelDispatchNeverGivesACourierTwoOrders(t *testing.T) {
 		t.Fatalf("%d CourierAssigned events, want %d (one per real claim)", events, couriers)
 	}
 }
+
+func TestOnlineCouriersLeavesOfflineOut(t *testing.T) {
+	reset(t)
+	ctx := context.Background()
+	free := insertCourier(t, ctx, domain.CourierAvailable)
+	off := insertCourier(t, ctx, domain.CourierOffline)
+
+	got, err := store.OnlineCouriers(ctx, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]bool{}
+	for _, c := range got {
+		ids[c.ID] = true
+	}
+	if !ids[free.ID] || ids[off.ID] {
+		t.Fatalf("online = %v; want the free courier and not the offline one", ids)
+	}
+}

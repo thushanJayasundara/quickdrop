@@ -219,6 +219,35 @@ func (r *Repository) ReportLotsNearExpiry(_ context.Context, today, lastDay time
 	return found, nil
 }
 
+// ExpiringLots lists lots of one store with stock that expire on or before lastDay, soonest first.
+func (r *Repository) ExpiringLots(_ context.Context, storeID uuid.UUID, lastDay time.Time, limit int) ([]app.NearExpiryLot, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var found []app.NearExpiryLot
+	for k, lots := range r.lots {
+		if k.store != storeID {
+			continue
+		}
+		for _, l := range lots {
+			day := time.Date(l.ExpiresOn.Year(), l.ExpiresOn.Month(), l.ExpiresOn.Day(), 0, 0, 0, 0, time.UTC)
+			if l.Quantity > 0 && !day.After(lastDay) {
+				found = append(found, app.NearExpiryLot{LotID: l.ID, StoreID: k.store, ProductID: k.product,
+					Quantity: l.Quantity, ExpiresOn: day})
+			}
+		}
+	}
+	sort.Slice(found, func(i, j int) bool {
+		if !found[i].ExpiresOn.Equal(found[j].ExpiresOn) {
+			return found[i].ExpiresOn.Before(found[j].ExpiresOn)
+		}
+		return found[i].LotID.String() < found[j].LotID.String()
+	})
+	if len(found) > limit {
+		found = found[:limit]
+	}
+	return found, nil
+}
+
 // Lots returns a copy of the lots of one product, for tests.
 func (r *Repository) Lots(storeID, productID uuid.UUID) []domain.Lot {
 	r.mu.Lock()
