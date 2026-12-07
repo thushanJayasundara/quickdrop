@@ -3,8 +3,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { startPicking, storeQueue, type Order } from "../api/fulfillment";
 import { useAuth } from "../auth/auth";
 import { VANTAA_1 } from "../shop/store";
-import { minutesSince } from "../util/time";
-import { actionError, itemCount, LATE_AFTER_MINUTES, shortId } from "../picker/picking";
+import { formatMinutes, minutesSince } from "../util/time";
+import { actionError, itemsLabel, LATE_AFTER_MINUTES, shortId } from "../picker/picking";
 
 const REFRESH_MS = 5_000;
 
@@ -50,7 +50,7 @@ export function PickerPage() {
           </>
         ) : next ? (
           <>
-            <p>Oldest waiting order: <strong>{short(next.id)}</strong> · {items(next)} items · {age(next)}</p>
+            <p>Oldest waiting order: <strong>{short(next.id)}</strong> · {itemsLabel(next)} · {age(next)}</p>
             <button className="primary big" onClick={() => take.mutate(next.id)} disabled={take.isPending}>
               Pick next order
             </button>
@@ -83,7 +83,7 @@ function OrderList({ orders, me }: { orders?: Order[]; me?: string }) {
         <li key={o.id}>
           <Link to={`/picker/orders/${o.id}`}>
             <strong>{short(o.id)}</strong>
-            <span className="muted">{items(o)} items · {age(o)}</span>
+            <span className="muted">{itemsLabel(o)} · {age(o)}</span>
             <span>
               {minutesSince(o.createdAt) >= LATE_AFTER_MINUTES && <span className="badge warn">late</span>}
               <span className="badge">{label(o, me)}</span>
@@ -106,5 +106,4 @@ function label(o: Order, me?: string): string {
 }
 
 const short = shortId;
-const items = itemCount;
-const age = (o: Order) => `${minutesSince(o.createdAt)} min ago`;
+const age = (o: Order) => `${formatMinutes(minutesSince(o.createdAt))} ago`;

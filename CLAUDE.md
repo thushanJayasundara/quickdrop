@@ -28,7 +28,7 @@ frontend/               React + Vite + TypeScript
 infra/                  docker-compose, Postgres init, Keycloak realm, observability configs
 docs/                   architecture.md, adr/
 .github/workflows/      one workflow per service, path-filtered
-e2e/                    Playwright end-to-end test (later)
+e2e/                    Playwright end-to-end tests against the running stack
 ```
 
 ## Commands
@@ -60,6 +60,8 @@ Done:
 - [x] `courier-service` (Go): nearest free courier via Redis GEO, claim with optimistic locking in Postgres, Kafka in/out with DLQ, simulator (see its README)
 - [x] `notification-service` (Java): Kafka → order picture in Redis → WebSocket, JWT handshake, per-order access, pub/sub fan-out (see its README)
 - [x] `bff-gateway` (Java): Keycloak login (PKCE), HttpOnly session in Redis, TokenRelay, CSRF, per-user rate limit, demo page at http://localhost:8080 (see its README)
+- [x] `frontend` (React + Vite + TS): customer shop with live tracking, picker screen, store ops dashboard with the live courier map; nginx image on :3000 (see its README)
+- [x] `e2e/`: Playwright tests against the running stack, shop → picker → courier → live tracking (see its README)
 
 Next, in this order (the Go marts services matter most for the target role):
 1. `bff-gateway` (Java): Spring Cloud Gateway + Spring Security OAuth2 Client against Keycloak client `bff-gateway`; HttpOnly session cookie; TokenRelay filter; routes `/api/users/**` → user-service etc.; Redis rate limiter.

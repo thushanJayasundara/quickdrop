@@ -7,7 +7,7 @@ import {
 import { assignmentForOrder, type Assignment } from "../api/couriers";
 import { ApiError } from "../api/client";
 import { useAuth } from "../auth/auth";
-import { actionError, itemCount, shortId } from "../picker/picking";
+import { actionError, itemCount, itemsLabel, shortId } from "../picker/picking";
 import { minutesUntil } from "../util/time";
 
 /**
@@ -69,7 +69,9 @@ export function PickOrderPage() {
   });
   const stockGone = pack.error instanceof ApiError && pack.error.status === 409;
 
-  const busy = act.isPending || pack.isPending;
+  // Also busy while the pick list reloads after a pick: until then the screen still shows the
+  // item just picked, and a second tap on it would pick it twice (refused as an over-pick).
+  const busy = act.isPending || pack.isPending || tasks.isFetching;
   const run = (action: () => Promise<Order>) => () => act.mutate(action);
 
   if (order.isError) {
@@ -87,7 +89,7 @@ export function PickOrderPage() {
     <div className="picker">
       <p><Link to="/picker">← Queue</Link></p>
       <h1>Order {shortId(o.id)}</h1>
-      <p className="muted">{itemCount(o)} items · <span className="badge">{o.status.toLowerCase().replace("_", " ")}</span></p>
+      <p className="muted">{itemsLabel(o)} · <span className="badge">{o.status.toLowerCase().replace("_", " ")}</span></p>
 
       {act.isError && <p className="error" role="alert">{actionError(act.error)}</p>}
 
@@ -256,7 +258,10 @@ function LineList({ lines }: { lines: OrderLine[] }) {
 }
 
 function CourierStatus({ assignment }: { assignment?: Assignment | null }) {
-  if (!assignment || assignment.status === "WAITING") return <p>Looking for a free courier…</p>;
+  if (!assignment) return <p>Asking for a courier…</p>;
+  if (assignment.status === "WAITING") {
+    return <p>No free courier near the store yet. Dispatch keeps trying; the bag can wait here.</p>;
+  }
   switch (assignment.status) {
     case "ASSIGNED": {
       const eta = assignment.assignedAt && assignment.etaSeconds

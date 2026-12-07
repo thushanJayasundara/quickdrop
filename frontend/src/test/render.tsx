@@ -8,14 +8,15 @@ import { newQueryClient } from "../app/queryClient";
 import { routes } from "../app/routes";
 
 /** Fake backend: path → [status, body]. Anything else answers 404. */
-export type Routes = Record<string, [number, unknown] | ((init?: RequestInit) => [number, unknown])>;
+type Answer = [number, unknown];
+export type Routes = Record<string, Answer | ((init?: RequestInit) => Answer | Promise<Answer>)>;
 
 export function fakeBackend(routes: Routes) {
   return vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const path = typeof input === "string" ? input : input instanceof URL ? input.pathname + input.search : input.url;
     const key = `${init?.method ?? "GET"} ${path}`;
     const hit = routes[key] ?? routes[path];
-    const [status, body] = typeof hit === "function" ? hit(init) : hit ?? [404, { title: "Not Found", status: 404 }];
+    const [status, body] = typeof hit === "function" ? await hit(init) : hit ?? [404, { title: "Not Found", status: 404 }];
     return new Response(body === undefined ? null : JSON.stringify(body), {
       status, headers: { "Content-Type": "application/json" },
     });

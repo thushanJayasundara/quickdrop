@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { screen } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { fakeBackend, renderApp, user, type Routes } from "../test/render";
 
@@ -86,6 +86,28 @@ describe("picking one order", () => {
 
     expect(await screen.findByText("The bag is with the courier.")).toBeInTheDocument();
     expect(state.calls).toEqual(["start", "pick bread 1", "pick milk 1", "short milk", "finish", "pack", `hand-over ${COURIER}`]);
+  });
+
+  it("the pick buttons stay disabled until the list shows the next item (no double pick)", async () => {
+    const { state, routes } = fakeFulfillment({ status: "PICKING", pickerId: ME });
+    const list = routes[`${BASE}/pick-list`] as () => [number, unknown];
+    let hold: Promise<void> | null = null;
+    let release = () => {};
+    routes[`${BASE}/pick-list`] = async () => { if (hold) await hold; return list(); };
+    fakeBackend(routes);
+    renderApp(`/picker/orders/${ID}`);
+
+    const bread = await screen.findByRole("button", { name: "Picked 1" });
+    hold = new Promise((r) => { release = r; }); // the next list is slow to arrive
+    await userEvent.click(bread);
+
+    // the pick is saved, the new list is still on its way: the old button must not work
+    await waitFor(() => expect(state.calls).toEqual(["pick bread 1"]));
+    expect(screen.getByRole("button", { name: "Picked 1" })).toBeDisabled();
+
+    release();
+    expect(await screen.findByText(/take 2/)).toBeInTheDocument(); // milk is next
+    expect(screen.getByRole("button", { name: "Picked 2" })).toBeEnabled();
   });
 
   it("shows only a message on an order another picker has", async () => {

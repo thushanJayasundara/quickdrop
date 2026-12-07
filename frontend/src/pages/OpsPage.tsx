@@ -9,9 +9,9 @@ import { approvePurchaseOrder, cancelPurchaseOrder, purchaseOrders, type Purchas
 import { useAuth } from "../auth/auth";
 import { VANTAA_1 } from "../shop/store";
 import { buildStockRows, FLAG_TEXT, type StockRow } from "../ops/stockRows";
-import { itemCount, LATE_AFTER_MINUTES, shortId } from "../picker/picking";
+import { itemsLabel, LATE_AFTER_MINUTES, shortId } from "../picker/picking";
 import { formatCents } from "../util/money";
-import { minutesSince } from "../util/time";
+import { formatMinutes, minutesSince } from "../util/time";
 
 // Leaflet touches `window` at import time and is the biggest dependency: load it only here.
 const CourierMap = lazy(() => import("../ops/CourierMap").then((m) => ({ default: m.CourierMap })));
@@ -71,12 +71,12 @@ export function OpsPage() {
 
       <section className="kpis" aria-label="Key numbers">
         <Kpi label="To pick" value={toPick.data?.length} warn={oldestMin >= LATE_AFTER_MINUTES}
-          sub={oldest ? `oldest ${oldestMin} min` : "none waiting"} />
+          sub={oldest ? `oldest ${formatMinutes(oldestMin)}` : "none waiting"} />
         <Kpi label="Bags at the door" value={atDoor.data?.length} />
         <Kpi label="Couriers" value={stats.data && `${stats.data.available} free`}
           sub={stats.data && `${stats.data.busy} on a delivery`} />
         <Kpi label="Waiting for a courier" value={stats.data?.waitingOrders} warn={(stats.data?.waitingOrders ?? 0) > 0}
-          sub={stats.data?.waitingOrders ? `oldest ${Math.round(stats.data.oldestWaitSeconds / 60)} min` : undefined} />
+          sub={stats.data?.waitingOrders ? `oldest ${formatMinutes(Math.round(stats.data.oldestWaitSeconds / 60))}` : undefined} />
         <Kpi label="Expiring by tomorrow" value={lots.data && `${expiringSoon} items`} warn={expiringSoon > 0} />
       </section>
 
@@ -152,20 +152,28 @@ function Kpi({ label, value, sub, warn }: { label: string; value?: number | stri
   );
 }
 
+/** The oldest open orders; the full list is the picker queue. */
+const SHOWN_ORDERS = 8;
+
 function OrderRows({ orders }: { orders: Order[] }) {
   if (orders.length === 0) return <p className="muted small">No open orders.</p>;
+  const oldestFirst = [...orders].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const hidden = oldestFirst.length - SHOWN_ORDERS;
   return (
-    <ul className="queue">
-      {orders.map((o) => (
-        <li key={o.id}>
-          <Link to={`/picker/orders/${o.id}`}>
-            <strong>{shortId(o.id)}</strong>
-            <span className="muted">{itemCount(o)} items · {minutesSince(o.createdAt)} min</span>
-            <span className="badge">{o.status.toLowerCase()}</span>
-          </Link>
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul className="queue compact">
+        {oldestFirst.slice(0, SHOWN_ORDERS).map((o) => (
+          <li key={o.id}>
+            <Link to={`/picker/orders/${o.id}`}>
+              <strong>{shortId(o.id)}</strong>
+              <span className="muted">{itemsLabel(o)} · {formatMinutes(minutesSince(o.createdAt))}</span>
+              <span className="badge">{o.status.toLowerCase()}</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+      {hidden > 0 && <p className="small"><Link to="/picker">+ {hidden} more in the picker queue</Link></p>}
+    </>
   );
 }
 

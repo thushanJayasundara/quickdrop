@@ -319,6 +319,20 @@ services:
     ports:
       - "8080:8080"   # the only port the browser needs: demo page + /api/**
 
+  # The React app (customer shop, picker, store ops), built and served by nginx. nginx forwards
+  # /api, the login round trip and the /ws tracking socket to the gateway: one origin for the
+  # browser. Same port as `npm run dev`, so run one or the other.
+  frontend:
+    profiles: ["apps"]
+    build: ../frontend
+    depends_on:
+      bff-gateway:
+        condition: service_started
+    environment:
+      BFF_URL: http://bff-gateway:8080
+    ports:
+      - "3000:8080"
+
 volumes:
   postgres-data:
   mongo-data:
