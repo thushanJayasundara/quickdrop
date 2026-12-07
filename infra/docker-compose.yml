@@ -289,7 +289,7 @@ services:
       KAFKA_BROKERS: kafka:9092
       JWKS_URL: http://keycloak:8080/realms/quickdrop/protocol/openid-connect/certs
       EXPECTED_ISSUER: http://localhost:8081/realms/quickdrop
-      ALLOWED_ORIGINS: http://localhost:8080,http://localhost:5173   # pages that may open the socket
+      ALLOWED_ORIGINS: http://localhost:8080,http://localhost:3000   # pages that may open the socket
       MANAGEMENT_OTLP_TRACING_ENDPOINT: http://otel-collector:4318/v1/traces
     ports:
       - "8091:8091"   # WebSocket /ws/tracking + /actuator

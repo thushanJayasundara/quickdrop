@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Adds the service-account clients to an ALREADY RUNNING Keycloak.
+# Adds the service-account clients (and the frontend's address) to an ALREADY RUNNING Keycloak.
 # Needed once: Keycloak imports quickdrop-realm.json only when the realm does not exist yet,
 # so clients added to the file later are not picked up by an existing installation.
 # Local development only (fixed dev secret).
@@ -27,4 +27,11 @@ docker compose -f docker-compose.yml exec -T \
       -s standardFlowEnabled=false -s directAccessGrantsEnabled=false
     echo "replenishment-service client created"
   fi
+  # The React app (frontend, :3000) logs in through the BFF too: Keycloak must accept its return address.
+  # (Double quotes inside: this whole block is one single-quoted sh -c string.)
+  BFF_ID=$($KC get clients -r quickdrop -q clientId=bff-gateway --fields id --format csv --noquotes)
+  $KC update clients/$BFF_ID -r quickdrop \
+    -s "redirectUris=[\"http://localhost:8080/*\",\"http://localhost:3000/*\"]" \
+    -s "attributes.\"post.logout.redirect.uris\"=http://localhost:8080/*##http://localhost:3000/*"
+  echo "bff-gateway client accepts http://localhost:3000 (frontend)"
 '

@@ -26,8 +26,8 @@ quickdrop:
   security:
     jwk-set-uri: ${JWKS_URL:http://localhost:8081/realms/quickdrop/protocol/openid-connect/certs}
     expected-issuer: ${EXPECTED_ISSUER:http://localhost:8081/realms/quickdrop}
-    # pages that may open the socket: the BFF (the browser's address) and Vite's dev server
-    allowed-origins: ${ALLOWED_ORIGINS:http://localhost:8080,http://localhost:5173}
+    # pages that may open the socket: the BFF's demo page and the React app (frontend, :3000)
+    allowed-origins: ${ALLOWED_ORIGINS:http://localhost:8080,http://localhost:3000}
   tracking:
     ttl: 24h   # a picture lives a day after its last change: a live view, not a record
 
