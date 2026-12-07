@@ -47,15 +47,16 @@ class PostgresVenueRepositoryIT {
     fun `the demo restaurants and menus are seeded`() {
         val kuja = repo.find(UUID.fromString("bee00000-0000-4000-8000-000000000001"))!!
         assertEquals("Kuja Burger", kuja.name)
-        assertEquals(4, repo.menu(kuja.id).size)
+        assertEquals(7, repo.menu(kuja.id).size) // 4 from V2 + 3 from the generated V3 seed
         assertEquals(false, repo.find(UUID.fromString("bee00000-0000-4000-8000-000000000004"))!!.open)
+        assertEquals(8, repo.all().count { it.id.toString().startsWith("bee00000-") }) // seeded: 4 Tikkurila, 2 Kallio, 2 Tapiola (other tests add their own)
     }
 
     @Test
-    fun `the demo kitchen user claims three restaurants on first login`() {
+    fun `the demo kitchen user claims five restaurants on first login`() {
         val veeti = Actor("veeti-${UUID.randomUUID()}", "Venue@QuickDrop.dev", emailVerified = true, roles = setOf("VENUE"))
         val mine = VenueService(repo, repo, repo).myVenues(veeti).map { it.name }.toSet()
-        assertEquals(setOf("Kuja Burger", "Lotus Noodle House", "Pizzeria Sole"), mine)
+        assertEquals(setOf("Kuja Burger", "Lotus Noodle House", "Pizzeria Sole", "Kallio Grill House", "Tapiola Thai"), mine)
         assertEquals(0, repo.redeemInvites(StaffEmail.of("venue@quickdrop.dev"), "someone-else"), "invites are used up")
     }
 
