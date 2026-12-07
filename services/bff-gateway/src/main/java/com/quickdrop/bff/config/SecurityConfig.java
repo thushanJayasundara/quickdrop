@@ -87,10 +87,10 @@ class SecurityConfig {
                 .build();
     }
 
-    /** API calls get 401 JSON; page loads get sent to Keycloak. */
+    /** API calls and WebSocket handshakes get 401 JSON; page loads get sent to Keycloak. */
     private static ServerAuthenticationEntryPoint entryPoint() {
         ServerAuthenticationEntryPoint page = new RedirectServerAuthenticationEntryPoint(LOGIN_PATH);
-        return (exchange, ex) -> ServerWebExchangeMatchers.pathMatchers("/api/**").matches(exchange)
+        return (exchange, ex) -> ServerWebExchangeMatchers.pathMatchers("/api/**", "/ws/**").matches(exchange)
                 .flatMap(match -> match.isMatch() ? unauthorized(exchange) : page.commence(exchange, ex));
     }
 

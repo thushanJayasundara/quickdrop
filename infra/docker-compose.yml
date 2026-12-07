@@ -272,6 +272,28 @@ services:
     ports:
       - "8090:8090"   # REST + /metrics
 
+  notification-service:
+    profiles: ["apps"]
+    build: ../services/notification-service
+    depends_on:
+      redis:
+        condition: service_started
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully   # its DLQ topics must exist (auto-create is off)
+      keycloak:
+        condition: service_started
+    environment:
+      REDIS_HOST: redis                             # tracking pictures + pub/sub between instances
+      KAFKA_BROKERS: kafka:9092
+      JWKS_URL: http://keycloak:8080/realms/quickdrop/protocol/openid-connect/certs
+      EXPECTED_ISSUER: http://localhost:8081/realms/quickdrop
+      ALLOWED_ORIGINS: http://localhost:8080,http://localhost:5173   # pages that may open the socket
+      MANAGEMENT_OTLP_TRACING_ENDPOINT: http://otel-collector:4318/v1/traces
+    ports:
+      - "8091:8091"   # WebSocket /ws/tracking + /actuator
+
   bff-gateway:
     profiles: ["apps"]
     build: ../services/bff-gateway
@@ -292,6 +314,7 @@ services:
       INVENTORY_SERVICE_URL: http://inventory-service:8088
       FULFILLMENT_SERVICE_URL: http://fulfillment-service:8089
       COURIER_SERVICE_URL: http://courier-service:8090
+      NOTIFICATION_SERVICE_WS_URL: ws://notification-service:8091
       MANAGEMENT_OTLP_TRACING_ENDPOINT: http://otel-collector:4318/v1/traces
     ports:
       - "8080:8080"   # the only port the browser needs: demo page + /api/**

@@ -31,6 +31,7 @@ browser ──HttpOnly session cookie──▶ bff-gateway :8080 ──Authoriza
 | `/api/inventory/**` | inventory-service :8088 |
 | `/api/fulfillment/**` | fulfillment-service :8089 |
 | `/api/couriers/**` | courier-service :8090 |
+| `/ws/tracking` (WebSocket) | notification-service :8091 |
 | `/api/me` | answered by the gateway: who is logged in, with roles |
 
 Every forwarded call gets `Authorization: Bearer <access token>` (refreshed automatically when it

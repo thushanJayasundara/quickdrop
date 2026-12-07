@@ -20,6 +20,7 @@ quickdrop:
     inventory: ${INVENTORY_SERVICE_URL:http://localhost:8088}
     fulfillment: ${FULFILLMENT_SERVICE_URL:http://localhost:8089}
     couriers: ${COURIER_SERVICE_URL:http://localhost:8090}
+    notifications: ${NOTIFICATION_SERVICE_WS_URL:ws://localhost:8091}
   keycloak:
     # The browser is sent here to log in: must be the address YOUR browser can open.
     public-url: ${KEYCLOAK_PUBLIC_URL:http://localhost:8081}
@@ -97,6 +98,12 @@ spring:
           uri: ${quickdrop.services.couriers}
           predicates:
             - Path=/api/couriers/**
+        # WebSocket: the browser opens ws://localhost:8080/ws/tracking with its session cookie;
+        # TokenRelay adds the user's token to the handshake, notification-service checks it.
+        - id: notification-service
+          uri: ${quickdrop.services.notifications}
+          predicates:
+            - Path=/ws/tracking
 
 management:
   endpoints:

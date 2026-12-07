@@ -1,0 +1,36 @@
+# MOVE THIS FILE to .github/workflows/notification-service.yml
+name: notification-service
+
+on:
+  push:
+    paths:
+      - "services/notification-service/**"
+      - ".github/workflows/notification-service.yml"
+  pull_request:
+    paths:
+      - "services/notification-service/**"
+      - ".github/workflows/notification-service.yml"
+
+defaults:
+  run:
+    working-directory: services/notification-service
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: corretto
+          java-version: "21"
+          cache: maven
+
+      # Unit + architecture tests (surefire), then integration tests with real Redis and Kafka
+      # (Testcontainers, failsafe), including a real WebSocket client with signed JWTs.
+      - name: Build and test
+        run: mvn -B verify
+
+      - name: Build Docker image
+        run: docker build -t quickdrop/notification-service:${{ github.sha }} .

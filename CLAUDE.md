@@ -58,6 +58,7 @@ Done:
 - [x] `replenishment-service` (Kotlin): reference for Kotlin services, Kafka consumers and service accounts (see its README)
 - [x] `catalog-service` (Kotlin): prices, campaigns, near-expiry markdowns; reference for a Kotlin gRPC server (see its README)
 - [x] `courier-service` (Go): nearest free courier via Redis GEO, claim with optimistic locking in Postgres, Kafka in/out with DLQ, simulator (see its README)
+- [x] `notification-service` (Java): Kafka → order picture in Redis → WebSocket, JWT handshake, per-order access, pub/sub fan-out (see its README)
 - [x] `bff-gateway` (Java): Keycloak login (PKCE), HttpOnly session in Redis, TokenRelay, CSRF, per-user rate limit, demo page at http://localhost:8080 (see its README)
 
 Next, in this order (the Go marts services matter most for the target role):

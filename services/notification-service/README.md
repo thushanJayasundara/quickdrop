@@ -82,7 +82,17 @@ Metrics: `notification_ws_sessions`, `notification_ws_watched_orders`, `notifica
 | N1 | Domain (tracking picture, stages, privacy, access rule) and use cases, unit tests | done |
 | N2 | Redis store (version check) + pub/sub, Kafka consumers for 3 topics with DLQ, integration tests | done |
 | N3 | WebSocket endpoint: JWT at the handshake, subscribe per order, snapshot + live updates, metrics | done |
-| N4 | Dockerfile, compose, CI, Prometheus/Grafana, gateway WebSocket route, live panel on the demo page | next |
+| N4 | Dockerfile, compose, CI, Prometheus/Grafana, gateway WebSocket route, live panel on the demo page | done |
+
+## Run
+
+```bash
+docker compose -f infra/docker-compose.yml --profile apps up -d --build notification-service bff-gateway
+```
+
+Open http://localhost:8080, log in, place an order: the **Live tracking** panel follows it through
+picking, packing, courier assigned (with ETA and position), on the way, delivered.
+Grafana → quickdrop · Global Marts → row **Live tracking**. CI: `.github/workflows/notification-service.yml`.
 
 ## Run the tests
 

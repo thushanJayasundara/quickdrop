@@ -134,6 +134,12 @@ class GatewayIT extends GatewayTestBase {
     }
 
     @Test
+    void aWebSocketWithoutLoginGets401NotARedirect() {
+        web.get().uri("/ws/tracking").exchange()
+                .expectStatus().isUnauthorized();
+    }
+
+    @Test
     void healthIsPublic() {
         web.get().uri("/actuator/health").exchange().expectStatus().isOk();
     }
