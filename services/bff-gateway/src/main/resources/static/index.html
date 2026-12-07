@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>quickdrop · gateway demo</title>
+  <style>
+    :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+    body { max-width: 760px; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+    h1 { font-size: 1.4rem; margin-bottom: .25rem; }
+    .who { margin: 1rem 0; padding: .75rem 1rem; border: 1px solid #8884; border-radius: 8px; }
+    .row { display: flex; flex-wrap: wrap; gap: .5rem; margin: .75rem 0; }
+    button, a.button { font: inherit; padding: .45rem .9rem; border-radius: 6px; border: 1px solid #8886;
+      background: transparent; cursor: pointer; text-decoration: none; color: inherit; }
+    button.primary, a.primary { background: #2563eb; color: #fff; border-color: #2563eb; }
+    pre { background: #8881; padding: .75rem; border-radius: 6px; overflow: auto; min-height: 3rem; }
+    .muted { opacity: .7; font-size: .9rem; }
+    .live { margin-top: 1.5rem; padding: .75rem 1rem; border: 1px solid #8884; border-radius: 8px; }
+    .live input { font: inherit; padding: .4rem .6rem; border-radius: 6px; border: 1px solid #8886; width: 22rem; max-width: 100%; }
+    .steps { display: flex; flex-wrap: wrap; gap: .35rem; margin: .75rem 0; padding: 0; list-style: none; }
+    .steps li { padding: .2rem .55rem; border-radius: 999px; border: 1px solid #8885; font-size: .85rem; opacity: .55; }
+    .steps li.done { opacity: .9; }
+    .steps li.now { opacity: 1; background: #2563eb; color: #fff; border-color: #2563eb; }
+    .steps li.cancelled { background: #b91c1c; border-color: #b91c1c; color: #fff; opacity: 1; }
+  </style>
+</head>
+<body>
+  <h1>quickdrop · gateway demo</h1>
+  <p class="muted">This page never sees a token. It only has an HttpOnly session cookie; the gateway adds the
+    Keycloak token when it forwards a call to a service.</p>
+
+  <div class="who" id="who">Checking who you are…</div>
+
+  <div class="row">
+    <a class="button primary" id="login" href="/oauth2/authorization/keycloak">Log in</a>
+    <button id="logout" hidden>Log out</button>
+  </div>
+
+  <div class="row">
+    <button data-call="me">Who am I (/api/me)</button>
+    <button data-call="price">Milk price (catalog)</button>
+    <button data-call="order">Place an order (fulfillment, CUSTOMER)</button>
+    <button data-call="burst">Send 60 requests at once (rate limit)</button>
+  </div>
+
+  <pre id="out">Click a button.</pre>
+
+  <section class="live">
+    <strong>Live tracking</strong>
+    <span class="muted">(WebSocket through the gateway to notification-service; updates arrive by themselves)</span>
+    <div class="row">
+      <input id="trackId" placeholder="order id (filled in after Place an order)">
+      <button id="trackBtn">Track</button>
+    </div>
+    <ul class="steps" id="steps"></ul>
+    <div id="liveText" class="muted">Not tracking an order.</div>
+  </section>
+
+  <script>
+    const STORE = "11111111-1111-1111-1111-111111111111";
+    const MILK = "22222222-2222-2222-2222-222222222222";
+    const BREAD = "33333333-3333-3333-3333-333333333333";
+    const out = document.getElementById("out");
+
+    // The CSRF token is in a cookie our page can read (another site cannot). Every change
+    // (POST/PUT/DELETE) sends it back in a header; without it the gateway answers 403.
+    function csrfToken() {
+      const m = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]+)/);
+      return m ? decodeURIComponent(m[1]) : "";
+    }
+
+    async function call(method, url, body) {
+      const headers = { "Accept": "application/json" };
+      if (method !== "GET") headers["X-XSRF-TOKEN"] = csrfToken();
+      if (body) headers["Content-Type"] = "application/json";
+      const res = await fetch(url, { method, headers, body: body ? JSON.stringify(body) : undefined });
+      const text = await res.text();
+      let data; try { data = JSON.parse(text); } catch { data = text; }
+      return { status: res.status, data };
+    }
+
+    function show(label, r) {
+      out.textContent = label + " → HTTP " + r.status + "\n\n" + JSON.stringify(r.data, null, 2);
+    }
+
+    async function refreshWho() {
+      const r = await call("GET", "/api/me");
+      const who = document.getElementById("who");
+      const loggedIn = r.status === 200;
+      document.getElementById("login").hidden = loggedIn;
+      document.getElementById("logout").hidden = !loggedIn;
+      who.textContent = loggedIn
+        ? "Logged in as " + r.data.username + " · roles: " + (r.data.roles.join(", ") || "none")
+        : "Not logged in (the API answered " + r.status + ").";
+    }
+
+    const actions = {
+      me: async () => show("GET /api/me", await call("GET", "/api/me")),
+      price: async () => show("GET milk price", await call("GET",
+        "/api/catalog/stores/" + STORE + "/products/" + MILK + "/price")),
+      order: async () => {
+        const r = await call("POST", "/api/fulfillment/orders",
+          { storeId: STORE, lines: [{ productId: MILK, quantity: 1 }, { productId: BREAD, quantity: 1 }] });
+        show("POST order", r);
+        if (r.status === 201) { document.getElementById("trackId").value = r.data.id; track(r.data.id); }
+      },
+      burst: async () => {
+        const url = "/api/catalog/stores/" + STORE + "/products/" + MILK + "/price";
+        const results = await Promise.all(Array.from({ length: 60 }, () => call("GET", url)));
+        const counts = {};
+        results.forEach(r => counts[r.status] = (counts[r.status] || 0) + 1);
+        out.textContent = "60 requests at once → status codes: " + JSON.stringify(counts) +
+          "\n\n200 = allowed, 429 = over your per-user limit (20/s, bursts of 40).";
+      },
+    };
+    document.querySelectorAll("button[data-call]").forEach(b =>
+      b.addEventListener("click", () => actions[b.dataset.call]().catch(e => out.textContent = String(e))));
+
+    // Logout ends our session AND Keycloak's; the gateway sends back Keycloak's logout URL.
+    document.getElementById("logout").addEventListener("click", async () => {
+      const r = await call("POST", "/logout");
+      if (r.status === 200 && r.data.logoutUrl) window.location.href = r.data.logoutUrl;
+      else show("POST /logout", r);
+    });
+
+    // ---- Live tracking over a WebSocket ------------------------------------------------------
+    // The socket goes to the gateway (same origin), which relays the user's token to
+    // notification-service. The page still never sees a token.
+    const STAGES = [["PLACED", "Placed"], ["PICKING", "Picking"], ["PACKED", "Packed"],
+      ["COURIER_ASSIGNED", "Courier coming"], ["COURIER_AT_STORE", "Courier at store"],
+      ["ON_THE_WAY", "On the way"], ["DELIVERED", "Delivered"]];
+    let socket = null, tracked = null, shownAt = "";
+
+    function track(orderId) {
+      if (!orderId) return;
+      if (!document.getElementById("login").hidden) { liveText("Log in first (button at the top): the socket uses your login."); return; }
+      tracked = orderId.trim(); shownAt = "";
+      liveText("Connecting…");
+      if (socket && socket.readyState === WebSocket.OPEN) { subscribe(); return; }
+      socket = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws/tracking");
+      socket.onopen = subscribe;
+      socket.onmessage = e => onTracking(JSON.parse(e.data));
+      socket.onclose = async () => {
+        await refreshWho(); // most often: the 30-minute session ended
+        liveText(document.getElementById("login").hidden
+          ? "Connection closed (server restarted?). Click Track to reconnect."
+          : "Your session ended: log in again, then click Track.");
+      };
+    }
+
+    function subscribe() { socket.send(JSON.stringify({ type: "subscribe", orderId: tracked })); }
+
+    function onTracking(m) {
+      if (m.type === "error" && m.code === "NOT_FOUND") { liveText("Waiting for the first event…"); setTimeout(subscribe, 1000); return; }
+      if (m.type === "error") { liveText("Error " + m.code + ": " + m.message); return; }
+      if ((m.type !== "snapshot" && m.type !== "update") || m.order.orderId !== tracked) return;
+      if (m.order.updatedAt < shownAt) return; // an older picture arrived late: keep the newer one
+      shownAt = m.order.updatedAt;
+      render(m.order);
+    }
+
+    function render(o) {
+      const i = STAGES.findIndex(s => s[0] === o.stage);
+      document.getElementById("steps").innerHTML = o.stage === "CANCELLED"
+        ? '<li class="cancelled">Cancelled</li>'
+        : STAGES.map((s, k) => `<li class="${k < i ? "done" : k === i ? "now" : ""}">${s[1]}</li>`).join("");
+      const parts = [o.message];
+      if (o.courierEta && o.stage === "COURIER_ASSIGNED") { // the ETA is to the store
+        const min = Math.max(0, Math.round((new Date(o.courierEta) - Date.now()) / 60000));
+        parts.push("courier at the store in about " + min + " min");
+      }
+      if (o.courierPosition) parts.push("courier at " + o.courierPosition.lat.toFixed(4) + ", " + o.courierPosition.lng.toFixed(4));
+      liveText(parts.join(" · "));
+    }
+
+    function liveText(t) { document.getElementById("liveText").textContent = t; }
+
+    document.getElementById("trackBtn").addEventListener("click", () => track(document.getElementById("trackId").value));
+
+    refreshWho();
+  </script>
+</body>
+</html>

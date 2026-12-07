@@ -1,0 +1,127 @@
+### order-service: a restaurant order from checkout to "ready".
+### Needs: infra up, venue-service (:8084/:9084) and order-service (:8085). Kuja Burger demo data.
+### Run venue-service/requests.http step 5 once first (or open the Kitchen screen): it links the
+### venue user to its restaurants.
+
+### 1. Log in: customer
+POST http://localhost:8081/realms/quickdrop/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=password&client_id=quickdrop-dev-cli&username=customer@quickdrop.dev&password=password
+
+> {% client.global.set("customerToken", response.body.access_token); %}
+
+### 2. Log in: the restaurant (Kuja Burger's kitchen)
+POST http://localhost:8081/realms/quickdrop/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=password&client_id=quickdrop-dev-cli&username=venue@quickdrop.dev&password=password
+
+> {% client.global.set("venueToken", response.body.access_token); %}
+
+### 3. Log in: admin (support)
+POST http://localhost:8081/realms/quickdrop/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=password&client_id=quickdrop-dev-cli&username=admin@quickdrop.dev&password=password
+
+> {% client.global.set("adminToken", response.body.access_token); %}
+
+### 4. Price preview: 2 cheeseburgers + fries to an address ~600 m away
+POST http://localhost:8085/api/restaurant-orders/quote
+Authorization: Bearer {{customerToken}}
+Content-Type: application/json
+
+{"venueId": "bee00000-0000-4000-8000-000000000001",
+ "items": [{"menuItemId": "bee10000-0000-4000-8000-000000000101", "quantity": 2},
+           {"menuItemId": "bee10000-0000-4000-8000-000000000103", "quantity": 1}],
+ "delivery": {"address": "Kielotie 7, Vantaa", "lat": 60.2895, "lng": 25.0360}}
+
+> {% client.test("2 × 12.90 + 4.50 + fee", () => client.assert(response.status === 200 && response.body.subtotalCents === 3030)); %}
+
+### 5. Place it (no orderId here, so the server picks one; the app sends its own)
+POST http://localhost:8085/api/restaurant-orders
+Authorization: Bearer {{customerToken}}
+Content-Type: application/json
+
+{"venueId": "bee00000-0000-4000-8000-000000000001",
+ "items": [{"menuItemId": "bee10000-0000-4000-8000-000000000101", "quantity": 2},
+           {"menuItemId": "bee10000-0000-4000-8000-000000000103", "quantity": 1}],
+ "delivery": {"address": "Kielotie 7, Vantaa", "lat": 60.2895, "lng": 25.0360}}
+
+> {% client.global.set("orderId", response.body.id);
+    client.test("placed", () => client.assert(response.status === 201 && response.body.status === "PLACED")); %}
+
+### 6. A retry with that id (as the app does after a lost answer): the same order, not a second one
+POST http://localhost:8085/api/restaurant-orders
+Authorization: Bearer {{customerToken}}
+Content-Type: application/json
+
+{"orderId": "{{orderId}}", "venueId": "bee00000-0000-4000-8000-000000000001",
+ "items": [{"menuItemId": "bee10000-0000-4000-8000-000000000101", "quantity": 2}],
+ "delivery": {"address": "Kielotie 7, Vantaa", "lat": 60.2895, "lng": 25.0360}}
+
+> {% client.test("same order", () => client.assert(response.body.id === client.global.get("orderId") && response.body.lines.length === 2)); %}
+
+### 7. The kitchen screen: Kuja Burger's open orders
+GET http://localhost:8085/api/restaurant-orders/venues/bee00000-0000-4000-8000-000000000001
+Authorization: Bearer {{venueToken}}
+
+> {% client.test("our order is there", () => client.assert(response.status === 200 && response.body.some(o => o.id === client.global.get("orderId")))); %}
+
+### 8. The kitchen accepts (readyBy = now + 15 min)
+POST http://localhost:8085/api/restaurant-orders/{{orderId}}/accept
+Authorization: Bearer {{venueToken}}
+
+> {% client.test("accepted", () => client.assert(response.status === 200 && response.body.status === "ACCEPTED" && response.body.readyBy)); %}
+
+### 9. The customer can no longer cancel: 409
+POST http://localhost:8085/api/restaurant-orders/{{orderId}}/cancel
+Authorization: Bearer {{customerToken}}
+Content-Type: application/json
+
+{"reason": "changed my mind"}
+
+> {% client.test("too late", () => client.assert(response.status === 409)); %}
+
+### 10. Ready
+POST http://localhost:8085/api/restaurant-orders/{{orderId}}/ready
+Authorization: Bearer {{venueToken}}
+
+> {% client.test("ready", () => client.assert(response.status === 200 && response.body.status === "READY")); %}
+
+### 11. Accepting dispatched a simulated courier (courier-service read OrderAccepted). Wait until it
+###     is at the door: re-run this request until courier.status is AT_PICKUP (usually < 1 minute).
+< {% const until = Date.now() + 15000; while (Date.now() < until) {} %}
+GET http://localhost:8085/api/restaurant-orders/{{orderId}}
+Authorization: Bearer {{venueToken}}
+
+> {% client.test("a courier is coming", () => client.assert(response.body.courier && response.body.courier.courierId)); %}
+
+### 12. Hand the bag over (409 if the courier is not at the door yet: run 11 again)
+POST http://localhost:8085/api/restaurant-orders/{{orderId}}/hand-over
+Authorization: Bearer {{venueToken}}
+
+> {% client.test("picked up", () => client.assert(response.status === 200 && response.body.status === "PICKED_UP")); %}
+
+### 13. Curry Corner is closed: 422
+POST http://localhost:8085/api/restaurant-orders/quote
+Authorization: Bearer {{customerToken}}
+Content-Type: application/json
+
+{"venueId": "bee00000-0000-4000-8000-000000000004",
+ "items": [{"menuItemId": "bee10000-0000-4000-8000-000000000401", "quantity": 1}],
+ "delivery": {"address": "Kielotie 7, Vantaa", "lat": 60.2895, "lng": 25.0360}}
+
+> {% client.test("closed", () => client.assert(response.status === 422)); %}
+
+### 14. Too far: Helsinki centre is 14.7 km away: 422
+POST http://localhost:8085/api/restaurant-orders/quote
+Authorization: Bearer {{customerToken}}
+Content-Type: application/json
+
+{"venueId": "bee00000-0000-4000-8000-000000000001",
+ "items": [{"menuItemId": "bee10000-0000-4000-8000-000000000101", "quantity": 1}],
+ "delivery": {"address": "Mannerheimintie 1, Helsinki", "lat": 60.1699, "lng": 24.9384}}
+
+> {% client.test("out of range", () => client.assert(response.status === 422)); %}

@@ -1,0 +1,53 @@
+package com.quickdrop.replenishment.adapter.out.persistence
+
+import com.zaxxer.hikari.HikariConfig
+import com.zaxxer.hikari.HikariDataSource
+import org.flywaydb.core.Flyway
+import java.sql.Connection
+import javax.sql.DataSource
+
+/**
+ * Connection pool + migrations + a tiny transaction helper. Plain JDBC on purpose: every SQL
+ * statement is visible, nothing happens behind your back (no lazy loading, no dirty checking).
+ */
+class Database(val dataSource: DataSource) {
+
+    companion object {
+        fun connect(url: String, user: String, password: String, maxPoolSize: Int = 10): Database {
+            val config = HikariConfig().apply {
+                jdbcUrl = url
+                username = user
+                this.password = password
+                maximumPoolSize = maxPoolSize
+                poolName = "replenishment"
+            }
+            return Database(HikariDataSource(config))
+        }
+    }
+
+    /** Runs the SQL files in src/main/resources/db/migration (like user-service's Flyway). */
+    fun migrate() {
+        Flyway.configure().dataSource(dataSource).load().migrate()
+    }
+
+    /** Runs [block] in one transaction: commit if it returns, roll back if it throws. */
+    fun <T> transaction(block: (Connection) -> T): T =
+        dataSource.connection.use { c ->
+            c.autoCommit = false
+            try {
+                val result = block(c)
+                c.commit()
+                result
+            } catch (e: Throwable) {
+                c.rollback()
+                throw e
+            }
+        }
+
+    /** A single read, no transaction needed. */
+    fun <T> read(block: (Connection) -> T): T = dataSource.connection.use(block)
+
+    fun close() {
+        (dataSource as? HikariDataSource)?.close()
+    }
+}

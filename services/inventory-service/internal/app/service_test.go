@@ -145,7 +145,7 @@ func TestCommit_TakesItemsOffTheShelfAndWritesTheLedger(t *testing.T) {
 	f := newFixture(t, map[uuid.UUID]int{milk: 10})
 	r, _ := f.svc.Reserve(ctx, order(line(milk, 3)))
 
-	committed, err := f.svc.Commit(ctx, r.OrderID)
+	committed, err := f.svc.Commit(ctx, r.OrderID, nil)
 
 	if err != nil || committed.Status != domain.StatusCommitted {
 		t.Fatalf("Commit: %v", err)
@@ -165,9 +165,9 @@ func TestCommit_TakesItemsOffTheShelfAndWritesTheLedger(t *testing.T) {
 func TestCommit_IsIdempotent(t *testing.T) {
 	f := newFixture(t, map[uuid.UUID]int{milk: 10})
 	r, _ := f.svc.Reserve(ctx, order(line(milk, 3)))
-	_, _ = f.svc.Commit(ctx, r.OrderID)
+	_, _ = f.svc.Commit(ctx, r.OrderID, nil)
 
-	_, err := f.svc.Commit(ctx, r.OrderID)
+	_, err := f.svc.Commit(ctx, r.OrderID, nil)
 
 	if err != nil {
 		t.Fatalf("second commit: %v", err)
@@ -177,15 +177,58 @@ func TestCommit_IsIdempotent(t *testing.T) {
 	}
 }
 
-func TestCommit_TooLateIsRefused(t *testing.T) {
+func TestCommit_PastItsTimeBeforeTheExpiryJobIsANormalCommit(t *testing.T) {
+	f := newFixture(t, map[uuid.UUID]int{milk: 10})
+	r, _ := f.svc.Reserve(ctx, order(line(milk, 3)))
+	f.now = start.Add(16 * time.Minute) // too late, but the expiry job has not run yet
+
+	if _, err := f.svc.Commit(ctx, r.OrderID, nil); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	if m := f.level(t, milk); m.OnHand != 7 || m.Reserved != 0 {
+		t.Errorf("milk = %+v, want on hand 7, reserved 0", m)
+	}
+}
+
+func TestCommit_LateAfterExpiryTakesFreeStock(t *testing.T) {
 	f := newFixture(t, map[uuid.UUID]int{milk: 10})
 	r, _ := f.svc.Reserve(ctx, order(line(milk, 3)))
 	f.now = start.Add(16 * time.Minute)
+	if n, err := f.svc.ExpireDue(ctx, 10); err != nil || n != 1 {
+		t.Fatalf("expire: %d %v", n, err)
+	}
 
-	_, err := f.svc.Commit(ctx, r.OrderID)
+	// the slow picker packs 2 of the 3
+	got, err := f.svc.Commit(ctx, r.OrderID, []domain.ReservationLine{line(milk, 2)})
 
-	if !errors.Is(err, domain.ErrReservationExpired) {
-		t.Fatalf("err = %v, want ErrReservationExpired", err)
+	if err != nil || got.Status != domain.StatusCommitted {
+		t.Fatalf("late commit: %v %v", got, err)
+	}
+	if m := f.level(t, milk); m.OnHand != 8 || m.Reserved != 0 {
+		t.Errorf("milk = %+v, want on hand 8 (2 sold), reserved 0", m)
+	}
+}
+
+func TestCommit_LateNeverTakesStockPromisedToAnotherOrder(t *testing.T) {
+	f := newFixture(t, map[uuid.UUID]int{milk: 3})
+	slow, _ := f.svc.Reserve(ctx, order(line(milk, 3)))
+	f.now = start.Add(16 * time.Minute)
+	_, _ = f.svc.ExpireDue(ctx, 10)
+	// the milk went back on sale and another customer bought it
+	if _, err := f.svc.Reserve(ctx, order(line(milk, 3))); err != nil {
+		t.Fatalf("second order: %v", err)
+	}
+
+	_, err := f.svc.Commit(ctx, slow.OrderID, nil)
+
+	if !errors.Is(err, domain.ErrInsufficientStock) {
+		t.Fatalf("err = %v, want ErrInsufficientStock", err)
+	}
+	if m := f.level(t, milk); m.OnHand != 3 || m.Reserved != 3 {
+		t.Errorf("milk = %+v; the other order must keep its 3", m)
+	}
+	if r, _ := f.repo.FindReservationByOrder(ctx, slow.OrderID); r.Status != domain.StatusExpired {
+		t.Errorf("status %s; a refused late pack changes nothing", r.Status)
 	}
 }
 
@@ -207,7 +250,7 @@ func TestRelease_GivesStockBackAndIsIdempotent(t *testing.T) {
 func TestRelease_CommittedOrderCannotBeReleased(t *testing.T) {
 	f := newFixture(t, map[uuid.UUID]int{milk: 10})
 	r, _ := f.svc.Reserve(ctx, order(line(milk, 4)))
-	_, _ = f.svc.Commit(ctx, r.OrderID)
+	_, _ = f.svc.Commit(ctx, r.OrderID, nil)
 
 	_, err := f.svc.Release(ctx, r.OrderID)
 
@@ -260,7 +303,41 @@ func TestReceive_Validates(t *testing.T) {
 
 func TestUnknownOrderIsNotFound(t *testing.T) {
 	f := newFixture(t, nil)
-	if _, err := f.svc.Commit(ctx, uuid.New()); !errors.Is(err, app.ErrNotFound) {
+	if _, err := f.svc.Commit(ctx, uuid.New(), nil); !errors.Is(err, app.ErrNotFound) {
 		t.Errorf("err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestExpiringLots_SoonestFirstWithDaysLeftAndExpiredIncluded(t *testing.T) {
+	f := newFixture(t, nil)
+	helsinki, _ := time.LoadLocation("Europe/Helsinki")
+	// 23:30 UTC on 3 Dec is already 4 Dec in Helsinki: "today" is the store's day
+	f.now = time.Date(2026, 12, 3, 23, 30, 0, 0, time.UTC)
+	day := func(d int) time.Time { return time.Date(2026, 12, d, 0, 0, 0, 0, time.UTC) }
+	receive := func(storeID, product uuid.UUID, qty int, expires time.Time) {
+		t.Helper()
+		if err := f.svc.Receive(ctx, app.ReceiveCommand{StoreID: storeID, ProductID: product, Quantity: qty,
+			ExpiresOn: expires, RefID: uuid.New()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	receive(store, milk, 4, day(6))      // 2 days left
+	receive(store, bread, 2, day(3))     // expired yesterday (store time)
+	receive(store, milk, 9, day(20))     // far away: not listed
+	receive(uuid.New(), milk, 5, day(4)) // another store: not listed
+
+	lots, err := f.svc.ExpiringLots(ctx, store, helsinki, 3, 0)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lots) != 2 {
+		t.Fatalf("lots = %+v, want 2", lots)
+	}
+	if lots[0].ProductID != bread || lots[0].DaysLeft != -1 || lots[1].ProductID != milk || lots[1].DaysLeft != 2 || lots[1].Quantity != 4 {
+		t.Errorf("lots = %+v; want bread (-1 day) then milk (2 days, 4 items)", lots)
+	}
+	if _, err := f.svc.ExpiringLots(ctx, store, helsinki, -1, 0); !errors.Is(err, app.ErrBadHorizon) {
+		t.Errorf("negative horizon: err = %v, want ErrBadHorizon", err)
 	}
 }

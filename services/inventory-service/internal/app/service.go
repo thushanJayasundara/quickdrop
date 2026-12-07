@@ -64,9 +64,10 @@ func (s *Service) Reserve(ctx context.Context, cmd ReserveCommand) (*domain.Rese
 	return r, nil
 }
 
-// Commit is called when the order is packed: the reserved items leave the shelf.
+// Commit is called when the order is packed: the picked items leave the shelf and any
+// short-picked rest goes back on sale. picked may be empty: then everything reserved leaves.
 // Idempotent: committing an already committed reservation returns it unchanged.
-func (s *Service) Commit(ctx context.Context, orderID uuid.UUID) (*domain.Reservation, error) {
+func (s *Service) Commit(ctx context.Context, orderID uuid.UUID, picked []domain.ReservationLine) (*domain.Reservation, error) {
 	r, err := s.repo.FindReservationByOrder(ctx, orderID)
 	if err != nil {
 		return nil, err
@@ -75,7 +76,7 @@ func (s *Service) Commit(ctx context.Context, orderID uuid.UUID) (*domain.Reserv
 		return r, nil
 	}
 	now := s.now()
-	if err := r.Commit(now); err != nil {
+	if err := r.CommitPicked(picked, now); err != nil {
 		return nil, err
 	}
 	if err := s.repo.SaveCommitted(ctx, r, now); err != nil {
@@ -159,4 +160,59 @@ func (s *Service) Reservation(ctx context.Context, orderID uuid.UUID) (*domain.R
 // StockLevels returns current stock for the dashboard and for replenishment.
 func (s *Service) StockLevels(ctx context.Context, storeID uuid.UUID, productIDs []uuid.UUID) ([]domain.StockItem, error) {
 	return s.repo.StockLevels(ctx, storeID, productIDs)
+}
+
+// ReportNearExpiry writes a LotNearExpiry event for every lot with stock left that expires within
+// horizonDays store days (0 = today only). Each lot is reported at most once per store day.
+// loc is the store's time zone: "today" in Helsinki starts at 22:00 UTC the evening before.
+// Returns how many lots were reported. Run by a scheduler.
+func (s *Service) ReportNearExpiry(ctx context.Context, loc *time.Location, horizonDays, limit int) (int, error) {
+	if horizonDays < 0 {
+		return 0, fmt.Errorf("horizon must not be negative, got %d", horizonDays)
+	}
+	now := s.now()
+	today := storeDay(now, loc)
+	lots, err := s.repo.ReportLotsNearExpiry(ctx, today, today.AddDate(0, 0, horizonDays), now, limit)
+	if err != nil {
+		return 0, fmt.Errorf("report lots near expiry: %w", err)
+	}
+	return len(lots), nil
+}
+
+// ExpiringLot is one lot on the ops dashboard: sell it first, mark it down or take it off the shelf.
+type ExpiringLot struct {
+	NearExpiryLot
+	DaysLeft int // 0 = expires today, negative = already expired (take it off the shelf)
+}
+
+// ExpiringLots lists the lots of a store with stock left that expire within days store days,
+// soonest first, including lots already past their date. Read only: unlike ReportNearExpiry it
+// writes no events, so the dashboard can ask as often as it likes.
+func (s *Service) ExpiringLots(ctx context.Context, storeID uuid.UUID, loc *time.Location, days, limit int) ([]ExpiringLot, error) {
+	if days < 0 || days > 60 {
+		return nil, ErrBadHorizon
+	}
+	if limit <= 0 || limit > 500 {
+		limit = 200
+	}
+	today := storeDay(s.now(), loc)
+	lots, err := s.repo.ExpiringLots(ctx, storeID, today.AddDate(0, 0, days), limit)
+	if err != nil {
+		return nil, fmt.Errorf("expiring lots: %w", err)
+	}
+	out := make([]ExpiringLot, len(lots))
+	for i, l := range lots {
+		out[i] = ExpiringLot{NearExpiryLot: l, DaysLeft: int(l.ExpiresOn.Sub(today).Hours() / 24)}
+	}
+	return out, nil
+}
+
+// storeDay is today's date in the store's time zone, as a UTC midnight like lot expiry dates.
+// "Today" in Helsinki starts at 22:00 UTC the evening before.
+func storeDay(now time.Time, loc *time.Location) time.Time {
+	if loc == nil {
+		loc = time.UTC
+	}
+	y, m, d := now.In(loc).Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
 }

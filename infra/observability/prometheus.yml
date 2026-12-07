@@ -13,3 +13,43 @@ scrape_configs:
     metrics_path: /metrics
     static_configs:
       - targets: ["inventory-service:8088", "host.docker.internal:8088"]
+
+  - job_name: fulfillment-service
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["fulfillment-service:8089", "host.docker.internal:8089"]
+
+  - job_name: replenishment-service
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["replenishment-service:8087", "host.docker.internal:8087"]
+
+  - job_name: catalog-service
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["catalog-service:8086", "host.docker.internal:8086"]
+
+  - job_name: venue-service
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["venue-service:8084", "host.docker.internal:8084"]
+
+  - job_name: order-service
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["order-service:8085", "host.docker.internal:8085"]
+
+  - job_name: bff-gateway
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["bff-gateway:8080", "host.docker.internal:8080"]
+
+  - job_name: courier-service
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["courier-service:8090", "host.docker.internal:8090"]
+
+  - job_name: notification-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["notification-service:8091", "host.docker.internal:8091"]

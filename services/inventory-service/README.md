@@ -12,6 +12,7 @@ Go, hexagonal architecture, PostgreSQL, gRPC, REST, Kafka (transactional outbox)
 | **No deadlocks** between orders | Every transaction touches products in the same (sorted) order |
 | **Safe retries** | `order_id` is unique; a retried `ReserveStock` returns the existing reservation |
 | **Forgotten orders don't lock stock** | Reservations expire (default 15 min); a job releases them |
+| **A slow picker can still pack** | Committing an expired reservation takes the items from free stock; refused (never steals) if another order has them now |
 | **Oldest stock leaves first** | FEFO lot picking (first expired, first out) |
 | **Every change is explainable** | Append-only ledger (`stock_movements`): on hand = sum of movements |
 | **No lost or invented events** | Transactional outbox → relay → Kafka (at-least-once, consumers dedupe by `eventId`) |
@@ -37,7 +38,7 @@ migrations/                    SQL schema, embedded in the binary (goose)
 | RPC | Roles | Errors |
 |---|---|---|
 | `ReserveStock` | any valid user | `FAILED_PRECONDITION` not enough stock, `INVALID_ARGUMENT`, `NOT_FOUND` unknown store |
-| `CommitReservation` | any valid user | `FAILED_PRECONDITION` expired or not pending, `NOT_FOUND` |
+| `CommitReservation` | any valid user | `FAILED_PRECONDITION` released, or expired and the stock is no longer free; `NOT_FOUND` |
 | `ReleaseReservation` | any valid user | `FAILED_PRECONDITION` already committed |
 | `GetStockLevels` | any valid user | `INVALID_ARGUMENT` |
 | `ReceiveStock` | ADMIN | `INVALID_ARGUMENT`, `NOT_FOUND` |
@@ -49,6 +50,7 @@ Health (`grpc.health.v1`) and reflection are open, so `grpcurl -plaintext localh
 | Method | Path | Roles |
 |---|---|---|
 | GET | `/api/inventory/stores/{storeId}/stock?productId=...` | ADMIN, PICKER |
+| GET | `/api/inventory/stores/{storeId}/lots?expiringWithinDays=3` | ADMIN, PICKER (read only: lots with stock that expire within N store days, expired ones included, `daysLeft` < 0) |
 | POST | `/api/inventory/stores/{storeId}/deliveries` | ADMIN |
 | GET | `/api/inventory/orders/{orderId}/reservation` | ADMIN, PICKER |
 | GET | `/healthz` | public |
@@ -66,6 +68,7 @@ Health (`grpc.health.v1`) and reflection are open, so `grpcurl -plaintext localh
 | `KAFKA_BROKERS` | `localhost:29092` |
 | `RESERVATION_TTL` | `15m` |
 | `EXPIRY_INTERVAL` / `OUTBOX_INTERVAL` | `30s` / `1s` |
+| `NEAR_EXPIRY_INTERVAL` / `NEAR_EXPIRY_DAYS` / `STORE_TIMEZONE` | `5m` / `3` / `Europe/Helsinki` |
 | `AUTH_ENABLED` | `true` |
 | `JWKS_URL` | `http://localhost:8081/realms/quickdrop/protocol/openid-connect/certs` |
 | `EXPECTED_ISSUER` | `http://localhost:8081/realms/quickdrop` |

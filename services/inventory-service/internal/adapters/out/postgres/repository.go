@@ -112,22 +112,34 @@ func (r *Repository) FindReservationByOrder(ctx context.Context, orderID uuid.UU
 }
 
 // SaveCommitted moves the reserved items off the shelf, oldest lots first, and writes the ledger.
+//
+// A late commit (res.Late: the reservation had EXPIRED) holds nothing any more, so it takes the
+// items from FREE stock: on_hand - reserved must cover them, or the whole pack is refused with
+// ErrInsufficientStock. Stock promised to other orders is never touched.
 func (r *Repository) SaveCommitted(ctx context.Context, res *domain.Reservation, at time.Time) error {
+	from, take := domain.StatusPending,
+		`UPDATE stock_items
+		    SET on_hand = on_hand - $3, reserved = reserved - $3, version = version + 1, updated_at = now()
+		  WHERE store_id = $1 AND product_id = $2 AND reserved >= $3 AND on_hand >= $3`
+	notEnough := domain.ErrReservedExceeded
+	if res.Late {
+		from, take = domain.StatusExpired,
+			`UPDATE stock_items
+			    SET on_hand = on_hand - $3, version = version + 1, updated_at = now()
+			  WHERE store_id = $1 AND product_id = $2 AND on_hand - reserved >= $3`
+		notEnough = domain.ErrInsufficientStock
+	}
 	return r.inTx(ctx, func(tx pgx.Tx) error {
-		if err := moveStatus(ctx, tx, res.ID, domain.StatusCommitted); err != nil {
+		if err := moveStatus(ctx, tx, res.ID, from, domain.StatusCommitted); err != nil {
 			return err
 		}
 		for _, l := range sortedLines(res.Lines) {
-			tag, err := tx.Exec(ctx,
-				`UPDATE stock_items
-				    SET on_hand = on_hand - $3, reserved = reserved - $3, version = version + 1, updated_at = now()
-				  WHERE store_id = $1 AND product_id = $2 AND reserved >= $3 AND on_hand >= $3`,
-				res.StoreID, l.ProductID, l.Quantity)
+			tag, err := tx.Exec(ctx, take, res.StoreID, l.ProductID, l.Quantity)
 			if err != nil {
 				return fmt.Errorf("commit %s: %w", l.ProductID, err)
 			}
 			if tag.RowsAffected() == 0 {
-				return fmt.Errorf("product %s: %w", l.ProductID, domain.ErrReservedExceeded)
+				return fmt.Errorf("product %s: %w", l.ProductID, notEnough)
 			}
 			if err := takeFromLots(ctx, tx, res.StoreID, l.ProductID, l.Quantity); err != nil {
 				return err
@@ -139,6 +151,23 @@ func (r *Repository) SaveCommitted(ctx context.Context, res *domain.Reservation,
 				return err
 			}
 		}
+		// Short picks: what was reserved but not picked goes back on sale, same transaction.
+		for _, l := range sortedLines(res.Returned) {
+			tag, err := tx.Exec(ctx,
+				`UPDATE stock_items
+				    SET reserved = reserved - $3, version = version + 1, updated_at = now()
+				  WHERE store_id = $1 AND product_id = $2 AND reserved >= $3`,
+				res.StoreID, l.ProductID, l.Quantity)
+			if err != nil {
+				return fmt.Errorf("return %s: %w", l.ProductID, err)
+			}
+			if tag.RowsAffected() == 0 {
+				return fmt.Errorf("product %s: %w", l.ProductID, domain.ErrReservedExceeded)
+			}
+			if err := insertEvent(ctx, tx, "StockReleased", res.StoreID, l.ProductID, l.Quantity, res.OrderID, at); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 }
@@ -146,7 +175,7 @@ func (r *Repository) SaveCommitted(ctx context.Context, res *domain.Reservation,
 // SaveReleased gives the reserved quantities back for sale (cancelled or expired).
 func (r *Repository) SaveReleased(ctx context.Context, res *domain.Reservation) error {
 	return r.inTx(ctx, func(tx pgx.Tx) error {
-		if err := moveStatus(ctx, tx, res.ID, res.Status); err != nil {
+		if err := moveStatus(ctx, tx, res.ID, domain.StatusPending, res.Status); err != nil {
 			return err
 		}
 		now := time.Now().UTC()
@@ -274,11 +303,12 @@ func (r *Repository) inTx(ctx context.Context, fn func(pgx.Tx) error) error {
 	return tx.Commit(ctx)
 }
 
-// moveStatus changes a reservation only if it is still PENDING. Two requests racing to
-// commit, cancel or expire the same reservation: exactly one wins, the other gets ErrConflict.
-func moveStatus(ctx context.Context, tx pgx.Tx, id uuid.UUID, to domain.ReservationStatus) error {
+// moveStatus changes a reservation only if it is still in status `from`. Two requests racing to
+// commit, cancel or expire the same reservation: exactly one wins, the other gets ErrConflict
+// and its transaction changes nothing.
+func moveStatus(ctx context.Context, tx pgx.Tx, id uuid.UUID, from, to domain.ReservationStatus) error {
 	tag, err := tx.Exec(ctx,
-		`UPDATE reservations SET status = $2 WHERE id = $1 AND status = 'PENDING'`, id, string(to))
+		`UPDATE reservations SET status = $3 WHERE id = $1 AND status = $2`, id, string(from), string(to))
 	if err != nil {
 		return fmt.Errorf("update reservation status: %w", err)
 	}

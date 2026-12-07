@@ -1,0 +1,12 @@
+# Loads every dashboard JSON in this folder when Grafana starts. Dashboards live in git,
+# so everyone gets the same view and changes are reviewed like code.
+apiVersion: 1
+
+providers:
+  - name: quickdrop
+    folder: quickdrop
+    type: file
+    disableDeletion: false
+    allowUiUpdates: true   # experiment in the UI, then export the JSON back into git
+    options:
+      path: /etc/grafana/provisioning/dashboards

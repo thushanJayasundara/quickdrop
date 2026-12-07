@@ -31,7 +31,7 @@ func (r *Repository) ProcessOutboxBatch(ctx context.Context, limit int,
 			`SELECT id, aggregate_type, aggregate_id, event_type, payload, created_at
 			   FROM outbox
 			  WHERE published_at IS NULL
-			  ORDER BY created_at, id
+			  ORDER BY seq -- insert order (migration 00003)
 			  LIMIT $1
 			  FOR UPDATE SKIP LOCKED`, limit)
 		if err != nil {

@@ -1,0 +1,53 @@
+// COPY of services/venue-service/api/proto/venue/v1/venue.proto (golden rule 5: the contract
+// lives in the owning service; clients copy it). Generates the client stub. Keep in sync.
+syntax = "proto3";
+
+package venue.v1;
+
+option java_package = "com.quickdrop.venue.grpc.v1";
+option java_multiple_files = true;
+option java_outer_classname = "VenueProto";
+
+service VenueService {
+  // Checkout: the restaurant as it is right now and the asked dishes with their current price
+  // and availability. Dishes not on this restaurant's menu are left out of the answer.
+  // NOT_FOUND for an unknown restaurant, INVALID_ARGUMENT for a bad id or more than 100 items.
+  rpc GetMenuQuote(GetMenuQuoteRequest) returns (GetMenuQuoteResponse);
+
+  // The restaurants the CALLER works at (taken from the token, never from the request, so nobody
+  // can ask for someone else's). Claims pending staff invites first, like the REST /mine.
+  rpc GetMyVenues(GetMyVenuesRequest) returns (GetMyVenuesResponse);
+}
+
+message Venue {
+  string id = 1;
+  string name = 2;
+  double lat = 3;
+  double lng = 4;
+  bool open = 5;
+  int32 prep_minutes = 6;
+  string address = 7;
+}
+
+message MenuItem {
+  string id = 1;
+  string name = 2;
+  int64 price_cents = 3;
+  bool available = 4;
+}
+
+message GetMenuQuoteRequest {
+  string venue_id = 1;
+  repeated string item_ids = 2;
+}
+
+message GetMenuQuoteResponse {
+  Venue venue = 1;
+  repeated MenuItem items = 2;
+}
+
+message GetMyVenuesRequest {}
+
+message GetMyVenuesResponse {
+  repeated string venue_ids = 1;
+}

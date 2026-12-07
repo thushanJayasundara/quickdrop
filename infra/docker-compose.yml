@@ -174,9 +174,206 @@ services:
       KAFKA_BROKERS: kafka:9092
       JWKS_URL: http://keycloak:8080/realms/quickdrop/protocol/openid-connect/certs
       EXPECTED_ISSUER: http://localhost:8081/realms/quickdrop
+      NEAR_EXPIRY_INTERVAL: 15s   # demo: LotNearExpiry within seconds (default 5m)
     ports:
       - "8088:8088"   # REST + /metrics
       - "9088:9088"   # gRPC
+
+  fulfillment-service:
+    profiles: ["apps"]
+    build: ../services/fulfillment-service
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      keycloak:
+        condition: service_started
+      inventory-service:
+        condition: service_started
+      catalog-service:
+        condition: service_started
+    environment:
+      DATABASE_URL: postgres://quickdrop:quickdrop@postgres:5432/fulfillment_db?sslmode=disable
+      INVENTORY_GRPC_ADDR: inventory-service:9088
+      CATALOG_GRPC_ADDR: catalog-service:9086    # prices at checkout
+      KAFKA_BROKERS: kafka:9092
+      JWKS_URL: http://keycloak:8080/realms/quickdrop/protocol/openid-connect/certs
+      EXPECTED_ISSUER: http://localhost:8081/realms/quickdrop
+    ports:
+      - "8089:8089"   # REST + /metrics
+
+  replenishment-service:
+    profiles: ["apps"]
+    build: ../services/replenishment-service
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      keycloak:
+        condition: service_started
+      inventory-service:
+        condition: service_started
+    environment:
+      DATABASE_URL: jdbc:postgresql://postgres:5432/replenishment_db
+      KAFKA_BROKERS: kafka:9092
+      INVENTORY_GRPC_ADDR: inventory-service:9088
+      KEYCLOAK_URL: http://keycloak:8080            # token + JWKS over the internal network
+      EXPECTED_ISSUER: http://localhost:8081/realms/quickdrop
+      CLIENT_SECRET: ${REPLENISHMENT_CLIENT_SECRET:-replenishment-dev-secret}
+    ports:
+      - "8087:8087"   # REST + /metrics
+
+  catalog-service:
+    profiles: ["apps"]
+    build: ../services/catalog-service
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully   # its DLQ topic must exist (auto-create is off)
+      keycloak:
+        condition: service_started
+    environment:
+      DATABASE_URL: jdbc:postgresql://postgres:5432/catalog_db
+      KAFKA_BROKERS: kafka:9092
+      KEYCLOAK_URL: http://keycloak:8080            # JWKS over the internal network
+      EXPECTED_ISSUER: http://localhost:8081/realms/quickdrop
+      STORE_TIMEZONE: Europe/Helsinki
+    ports:
+      - "8086:8086"   # REST + /metrics
+      - "9086:9086"   # gRPC
+
+  venue-service:
+    profiles: ["apps"]
+    build: ../services/venue-service
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_started
+    environment:
+      DATABASE_URL: jdbc:postgresql://postgres:5432/venue_db
+      KEYCLOAK_URL: http://keycloak:8080            # JWKS over the internal network
+      EXPECTED_ISSUER: http://localhost:8081/realms/quickdrop
+    ports:
+      - "8084:8084"   # REST + /metrics
+      - "9084:9084"   # gRPC (order-service asks for menu quotes)
+
+  order-service:
+    profiles: ["apps"]
+    build: ../services/order-service
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_started
+      venue-service:
+        condition: service_started
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully   # its DLQ topic must exist (auto-create is off)
+    environment:
+      DATABASE_URL: jdbc:postgresql://postgres:5432/order_db
+      KAFKA_BROKERS: kafka:9092
+      KEYCLOAK_URL: http://keycloak:8080            # JWKS over the internal network
+      EXPECTED_ISSUER: http://localhost:8081/realms/quickdrop
+      VENUE_GRPC_ADDR: venue-service:9084           # menu quotes and "which restaurants is this user staff of"
+    ports:
+      - "8085:8085"   # REST + /metrics
+
+  courier-service:
+    profiles: ["apps"]
+    build: ../services/courier-service
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully   # its DLQ topic must exist (auto-create is off)
+      keycloak:
+        condition: service_started
+    environment:
+      DATABASE_URL: postgres://quickdrop:quickdrop@postgres:5432/courier_db?sslmode=disable
+      REDIS_ADDR: redis:6379                        # live map (GEO sets)
+      KAFKA_BROKERS: kafka:9092
+      JWKS_URL: http://keycloak:8080/realms/quickdrop/protocol/openid-connect/certs
+      EXPECTED_ISSUER: http://localhost:8081/realms/quickdrop
+      SIMULATOR_COURIERS: "9"                       # fake couriers, shared out over the 3 demo dark stores
+      SIMULATOR_HOMES: "60.2925,25.0440;60.1841,24.9510;60.1757,24.8054"   # Tikkurila; Kallio; Tapiola
+      SIMULATOR_SPEEDUP: "5"
+    ports:
+      - "8090:8090"   # REST + /metrics
+
+  notification-service:
+    profiles: ["apps"]
+    build: ../services/notification-service
+    depends_on:
+      redis:
+        condition: service_started
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully   # its DLQ topics must exist (auto-create is off)
+      keycloak:
+        condition: service_started
+    environment:
+      REDIS_HOST: redis                             # tracking pictures + pub/sub between instances
+      KAFKA_BROKERS: kafka:9092
+      JWKS_URL: http://keycloak:8080/realms/quickdrop/protocol/openid-connect/certs
+      EXPECTED_ISSUER: http://localhost:8081/realms/quickdrop
+      ALLOWED_ORIGINS: http://localhost:8080,http://localhost:3000   # pages that may open the socket
+      MANAGEMENT_OTLP_TRACING_ENDPOINT: http://otel-collector:4318/v1/traces
+    ports:
+      - "8091:8091"   # WebSocket /ws/tracking + /actuator
+
+  bff-gateway:
+    profiles: ["apps"]
+    build: ../services/bff-gateway
+    depends_on:
+      redis:
+        condition: service_started
+      keycloak:
+        condition: service_started
+    environment:
+      # The browser goes to Keycloak on localhost:8081; the gateway talks to it inside Docker.
+      KEYCLOAK_PUBLIC_URL: http://localhost:8081
+      KEYCLOAK_INTERNAL_URL: http://keycloak:8080
+      BFF_CLIENT_SECRET: ${BFF_CLIENT_SECRET:-dev-bff-secret-change-me}
+      REDIS_HOST: redis
+      USER_SERVICE_URL: http://user-service:8082
+      CATALOG_SERVICE_URL: http://catalog-service:8086
+      VENUE_SERVICE_URL: http://venue-service:8084
+      ORDER_SERVICE_URL: http://order-service:8085
+      REPLENISHMENT_SERVICE_URL: http://replenishment-service:8087
+      INVENTORY_SERVICE_URL: http://inventory-service:8088
+      FULFILLMENT_SERVICE_URL: http://fulfillment-service:8089
+      COURIER_SERVICE_URL: http://courier-service:8090
+      NOTIFICATION_SERVICE_WS_URL: ws://notification-service:8091
+      MANAGEMENT_OTLP_TRACING_ENDPOINT: http://otel-collector:4318/v1/traces
+    ports:
+      - "8080:8080"   # the only port the browser needs: demo page + /api/**
+
+  # The React app (customer shop, picker, store ops), built and served by nginx. nginx forwards
+  # /api, the login round trip and the /ws tracking socket to the gateway: one origin for the
+  # browser. Same port as `npm run dev`, so run one or the other.
+  frontend:
+    profiles: ["apps"]
+    build: ../frontend
+    depends_on:
+      bff-gateway:
+        condition: service_started
+    environment:
+      BFF_URL: http://bff-gateway:8080
+    ports:
+      - "3000:8080"
 
 volumes:
   postgres-data:

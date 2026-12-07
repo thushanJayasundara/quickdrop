@@ -28,3 +28,4 @@ dist/
 !.env.example
 go.work
 go.work.sum
+.terminals/startup-terminals.local.json

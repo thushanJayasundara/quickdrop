@@ -35,6 +35,12 @@ var (
 		Help: "Reservations released by the timeout job.",
 	})
 
+	// LotsNearExpiryReported counts LotNearExpiry events: food that catalog can still mark down.
+	LotsNearExpiryReported = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "inventory_lots_near_expiry_reported_total",
+		Help: "Lots reported as close to their expiry date (LotNearExpiry events).",
+	})
+
 	// OutboxPublished and OutboxFailures show whether events are reaching Kafka.
 	OutboxPublished = promauto.NewCounter(prometheus.CounterOpts{
 		Name: "inventory_outbox_published_total",

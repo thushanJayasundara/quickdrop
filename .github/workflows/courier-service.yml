@@ -1,0 +1,41 @@
+# MOVE THIS FILE to .github/workflows/courier-service.yml
+name: courier-service
+
+on:
+  push:
+    paths:
+      - "services/courier-service/**"
+      - ".github/workflows/courier-service.yml"
+  pull_request:
+    paths:
+      - "services/courier-service/**"
+      - ".github/workflows/courier-service.yml"
+
+defaults:
+  run:
+    working-directory: services/courier-service
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: services/courier-service/go.mod
+          cache-dependency-path: services/courier-service/go.sum
+
+      - name: Formatting
+        run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+
+      - name: Vet
+        run: go vet -tags=integration ./...
+
+      # Unit tests + integration tests against real Postgres, Redis and Kafka (Testcontainers),
+      # including the 50-orders-10-couriers parallel dispatch test.
+      - name: Test
+        run: go test -race -tags=integration ./...
+
+      - name: Build Docker image
+        run: docker build -t quickdrop/courier-service:${{ github.sha }} .

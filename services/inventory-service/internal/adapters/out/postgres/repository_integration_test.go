@@ -234,6 +234,25 @@ func TestParallelRetriesOfOneOrderReserveOnce(t *testing.T) {
 	}
 }
 
+func TestCommitShortPickGivesTheRestBack(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	milk := uuid.New()
+	w.receive(t, milk, 10, 5)
+
+	r, err := w.reserve(milk, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The picker found only 2 of the 3 reserved milks.
+	if _, err := w.svc.Commit(ctx, r.OrderID, []domain.ReservationLine{{ProductID: milk, Quantity: 2}}); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	if s := w.level(t, milk); s.OnHand != 8 || s.Reserved != 0 || s.Available() != 8 {
+		t.Errorf("stock = %+v, want on hand 8 (2 sold), reserved 0 (1 back on sale)", s)
+	}
+}
+
 func TestCommitUsesOldestLotFirstAndWritesLedgerAndOutbox(t *testing.T) {
 	ctx := context.Background()
 	w := newWorld(t)
@@ -245,7 +264,7 @@ func TestCommitUsesOldestLotFirstAndWritesLedgerAndOutbox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.svc.Commit(ctx, r.OrderID); err != nil {
+	if _, err := w.svc.Commit(ctx, r.OrderID, nil); err != nil {
 		t.Fatalf("commit: %v", err)
 	}
 
@@ -289,7 +308,7 @@ func TestCommitAndCancelRaceExactlyOneWins(t *testing.T) {
 	var wg sync.WaitGroup
 	var commitErr, releaseErr error
 	wg.Add(2)
-	go func() { defer wg.Done(); _, commitErr = w.svc.Commit(ctx, r.OrderID) }()
+	go func() { defer wg.Done(); _, commitErr = w.svc.Commit(ctx, r.OrderID, nil) }()
 	go func() { defer wg.Done(); _, releaseErr = w.svc.Release(ctx, r.OrderID) }()
 	wg.Wait()
 
@@ -336,5 +355,84 @@ func TestDatabaseRefusesNegativeStockEvenIfCodeIsWrong(t *testing.T) {
 
 	if err == nil {
 		t.Fatal("the CHECK constraint should have rejected negative stock")
+	}
+}
+
+func TestLateCommitAfterExpiryTakesFreeStock(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	milk := uuid.New()
+	w.receive(t, milk, 10, 5)
+	r, err := w.reserve(milk, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.now = w.now.Add(16 * time.Minute)
+	if _, err := w.svc.ExpireDue(ctx, 1000); err != nil {
+		t.Fatalf("expire: %v", err)
+	}
+
+	// the slow picker packs 2 of the 3
+	if _, err := w.svc.Commit(ctx, r.OrderID, []domain.ReservationLine{{ProductID: milk, Quantity: 2}}); err != nil {
+		t.Fatalf("late commit: %v", err)
+	}
+
+	if s := w.level(t, milk); s.OnHand != 8 || s.Reserved != 0 {
+		t.Errorf("stock = %+v, want on hand 8 (2 sold), reserved 0", s)
+	}
+	if got, _ := repo.FindReservationByOrder(ctx, r.OrderID); got.Status != domain.StatusCommitted {
+		t.Errorf("status %s, want COMMITTED", got.Status)
+	}
+}
+
+func TestLateCommitNeverTakesStockPromisedToAnotherOrder(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	milk := uuid.New()
+	w.receive(t, milk, 3, 5)
+	slow, err := w.reserve(milk, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.now = w.now.Add(16 * time.Minute)
+	if _, err := w.svc.ExpireDue(ctx, 1000); err != nil {
+		t.Fatalf("expire: %v", err)
+	}
+	if _, err := w.reserve(milk, 3); err != nil { // back on sale, bought by someone else
+		t.Fatalf("second order: %v", err)
+	}
+
+	_, err = w.svc.Commit(ctx, slow.OrderID, nil)
+
+	if !errors.Is(err, domain.ErrInsufficientStock) {
+		t.Fatalf("err = %v, want ErrInsufficientStock", err)
+	}
+	if s := w.level(t, milk); s.OnHand != 3 || s.Reserved != 3 {
+		t.Errorf("stock = %+v; the other order must keep its 3", s)
+	}
+	if got, _ := repo.FindReservationByOrder(ctx, slow.OrderID); got.Status != domain.StatusExpired {
+		t.Errorf("status %s; a refused late pack must roll back", got.Status)
+	}
+}
+
+func TestExpiringLotsIsAReadOnlyListSoonestFirst(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	milk, bread := uuid.New(), uuid.New()
+	w.receive(t, milk, 4, 2)  // expires in 2 days
+	w.receive(t, bread, 1, 1) // expires tomorrow
+	w.receive(t, milk, 9, 20) // far away
+
+	lots, err := w.svc.ExpiringLots(ctx, w.store, time.UTC, 3, 0)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lots) != 2 || lots[0].ProductID != bread || lots[0].DaysLeft != 1 || lots[1].ProductID != milk || lots[1].DaysLeft != 2 {
+		t.Fatalf("lots = %+v; want bread (1 day) then milk (2 days)", lots)
+	}
+	// read only: the near-expiry job still reports them
+	if n, err := w.svc.ReportNearExpiry(ctx, time.UTC, 3, 1000); err != nil || n < 2 {
+		t.Fatalf("report after listing: %d %v", n, err)
 	}
 }

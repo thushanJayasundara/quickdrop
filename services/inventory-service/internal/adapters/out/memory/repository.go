@@ -5,6 +5,7 @@ package memory
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"sync"
 	"time"
@@ -24,7 +25,9 @@ type Repository struct {
 	stock        map[key]*domain.StockItem
 	lots         map[key][]domain.Lot
 	reservations map[uuid.UUID]*domain.Reservation // by order id
+	reportedOn   map[uuid.UUID]time.Time           // lot id -> store day of the last LotNearExpiry
 	Movements    []domain.Movement
+	NearExpiry   []app.NearExpiryLot // every LotNearExpiry "event" written, for tests
 }
 
 var _ app.StockRepository = (*Repository)(nil)
@@ -35,6 +38,7 @@ func New() *Repository {
 		stock:        map[key]*domain.StockItem{},
 		lots:         map[key][]domain.Lot{},
 		reservations: map[uuid.UUID]*domain.Reservation{},
+		reportedOn:   map[uuid.UUID]time.Time{},
 	}
 }
 
@@ -76,17 +80,37 @@ func (r *Repository) SaveCommitted(_ context.Context, res *domain.Reservation, a
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	stored, ok := r.reservations[res.OrderID]
-	if !ok || stored.Status != domain.StatusPending {
+	from := domain.StatusPending
+	if res.Late {
+		from = domain.StatusExpired
+	}
+	if !ok || stored.Status != from {
 		return app.ErrConflict
+	}
+	if res.Late { // all or nothing, like the database transaction
+		for _, l := range res.Lines {
+			if l.Quantity > r.stock[key{res.StoreID, l.ProductID}].Available() {
+				return fmt.Errorf("product %s: %w", l.ProductID, domain.ErrInsufficientStock)
+			}
+		}
 	}
 	for _, l := range res.Lines {
 		k := key{res.StoreID, l.ProductID}
-		if err := r.stock[k].Commit(l.Quantity); err != nil {
+		take := r.stock[k].Commit
+		if res.Late {
+			take = r.stock[k].Sell
+		}
+		if err := take(l.Quantity); err != nil {
 			return err
 		}
 		r.takeFromLots(k, l.Quantity)
 		m, _ := domain.NewMovement(res.StoreID, l.ProductID, -l.Quantity, domain.ReasonSale, res.OrderID, at)
 		r.Movements = append(r.Movements, m)
+	}
+	for _, l := range res.Returned { // short picks go back on sale
+		if err := r.stock[key{res.StoreID, l.ProductID}].Release(l.Quantity); err != nil {
+			return err
+		}
 	}
 	stored.Status = res.Status
 	return nil
@@ -156,6 +180,72 @@ func (r *Repository) StockLevels(_ context.Context, storeID uuid.UUID, productID
 		}
 	}
 	return items, nil
+}
+
+// ReportLotsNearExpiry reports each lot with stock that expires in [today, lastDay] once per day.
+func (r *Repository) ReportLotsNearExpiry(_ context.Context, today, lastDay time.Time, _ time.Time,
+	limit int) ([]app.NearExpiryLot, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var found []app.NearExpiryLot
+	for k, lots := range r.lots {
+		for _, l := range lots {
+			// Compare whole dates, like a Postgres DATE column: the time of day is ignored.
+			day := time.Date(l.ExpiresOn.Year(), l.ExpiresOn.Month(), l.ExpiresOn.Day(), 0, 0, 0, 0, time.UTC)
+			if l.Quantity <= 0 || day.Before(today) || day.After(lastDay) {
+				continue
+			}
+			if last, ok := r.reportedOn[l.ID]; ok && !last.Before(today) {
+				continue
+			}
+			found = append(found, app.NearExpiryLot{LotID: l.ID, StoreID: k.store, ProductID: k.product,
+				Quantity: l.Quantity, ExpiresOn: day})
+		}
+	}
+	// Same order as the SQL (map order is random in Go), then the limit.
+	sort.Slice(found, func(i, j int) bool {
+		if !found[i].ExpiresOn.Equal(found[j].ExpiresOn) {
+			return found[i].ExpiresOn.Before(found[j].ExpiresOn)
+		}
+		return found[i].LotID.String() < found[j].LotID.String()
+	})
+	if len(found) > limit {
+		found = found[:limit]
+	}
+	for _, l := range found {
+		r.reportedOn[l.LotID] = today
+	}
+	r.NearExpiry = append(r.NearExpiry, found...)
+	return found, nil
+}
+
+// ExpiringLots lists lots of one store with stock that expire on or before lastDay, soonest first.
+func (r *Repository) ExpiringLots(_ context.Context, storeID uuid.UUID, lastDay time.Time, limit int) ([]app.NearExpiryLot, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var found []app.NearExpiryLot
+	for k, lots := range r.lots {
+		if k.store != storeID {
+			continue
+		}
+		for _, l := range lots {
+			day := time.Date(l.ExpiresOn.Year(), l.ExpiresOn.Month(), l.ExpiresOn.Day(), 0, 0, 0, 0, time.UTC)
+			if l.Quantity > 0 && !day.After(lastDay) {
+				found = append(found, app.NearExpiryLot{LotID: l.ID, StoreID: k.store, ProductID: k.product,
+					Quantity: l.Quantity, ExpiresOn: day})
+			}
+		}
+	}
+	sort.Slice(found, func(i, j int) bool {
+		if !found[i].ExpiresOn.Equal(found[j].ExpiresOn) {
+			return found[i].ExpiresOn.Before(found[j].ExpiresOn)
+		}
+		return found[i].LotID.String() < found[j].LotID.String()
+	})
+	if len(found) > limit {
+		found = found[:limit]
+	}
+	return found, nil
 }
 
 // Lots returns a copy of the lots of one product, for tests.

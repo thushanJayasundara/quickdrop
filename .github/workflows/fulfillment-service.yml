@@ -1,0 +1,47 @@
+name: fulfillment-service
+
+on:
+  push:
+    paths:
+      - "services/fulfillment-service/**"
+      - "services/inventory-service/api/proto/**" # the contract we call
+      - "services/catalog-service/api/proto/**"   # the other contract we call
+      - ".github/workflows/fulfillment-service.yml"
+  pull_request:
+    paths:
+      - "services/fulfillment-service/**"
+      - "services/inventory-service/api/proto/**"
+      - "services/catalog-service/api/proto/**"
+      - ".github/workflows/fulfillment-service.yml"
+
+defaults:
+  run:
+    working-directory: services/fulfillment-service
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: services/fulfillment-service/go.mod
+          cache-dependency-path: services/fulfillment-service/go.sum
+
+      # Fails if inventory changed its .proto and we did not run `make proto` here.
+      - name: Contract copy up to date
+        run: make proto-check
+
+      - name: Formatting
+        run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+
+      - name: Vet
+        run: go vet -tags=integration ./...
+
+      # Unit tests + integration tests against real Postgres (Testcontainers).
+      - name: Test
+        run: go test -race -tags=integration ./...
+
+      - name: Build Docker image
+        run: docker build -t quickdrop/fulfillment-service:${{ github.sha }} .

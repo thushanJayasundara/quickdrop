@@ -76,13 +76,50 @@ func TestReservation_CommitBeforeExpiry(t *testing.T) {
 	}
 }
 
-func TestReservation_CannotCommitAfterExpiry(t *testing.T) {
+func TestReservation_CommitPastItsTimeWorksUntilTheExpiryJobRuns(t *testing.T) {
 	r := pending(t)
-	if err := r.Commit(t0.Add(ttl)); !errors.Is(err, ErrReservationExpired) {
-		t.Fatalf("err = %v, want ErrReservationExpired", err)
+	// a slow picker: the time ran out, but the stock is still held until the expiry job runs
+	if err := r.Commit(t0.Add(ttl + time.Minute)); err != nil {
+		t.Fatalf("Commit: %v", err)
 	}
-	if r.Status != StatusPending {
-		t.Errorf("Status = %s; a failed commit must not change it", r.Status)
+	if r.Status != StatusCommitted || r.Late {
+		t.Errorf("status %s, late %v; want a normal COMMITTED", r.Status, r.Late)
+	}
+}
+
+func TestReservation_ExpiredIsCommittedLateWithNothingToGiveBack(t *testing.T) {
+	r := pending(t) // lines: 2 of one product, 1 of another
+	first := r.Lines[0]
+	if !r.Expire(t0.Add(ttl)) {
+		t.Fatal("Expire did nothing")
+	}
+
+	err := r.CommitPicked([]ReservationLine{{ProductID: first.ProductID, Quantity: 1}}, t0.Add(ttl+time.Minute))
+
+	if err != nil {
+		t.Fatalf("CommitPicked: %v", err)
+	}
+	if !r.Late || r.Status != StatusCommitted {
+		t.Errorf("late %v, status %s; want a late COMMITTED", r.Late, r.Status)
+	}
+	if len(r.Lines) != 1 || r.Lines[0] != (ReservationLine{ProductID: first.ProductID, Quantity: 1}) {
+		t.Errorf("Lines = %v, want only the 1 picked item", r.Lines)
+	}
+	if r.Returned != nil {
+		t.Errorf("Returned = %v; an expired reservation holds nothing, so nothing goes back", r.Returned)
+	}
+}
+
+func TestReservation_CancelledCannotBeCommitted(t *testing.T) {
+	r := pending(t)
+	if _, err := r.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Commit(t0); !errors.Is(err, ErrReservationNotOpen) {
+		t.Fatalf("err = %v, want ErrReservationNotOpen", err)
+	}
+	if r.Status != StatusReleased || r.Late {
+		t.Errorf("status %s, late %v; a refused commit must change nothing", r.Status, r.Late)
 	}
 }
 

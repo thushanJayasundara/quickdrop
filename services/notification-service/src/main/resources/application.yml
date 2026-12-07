@@ -1,0 +1,47 @@
+server:
+  port: ${HTTP_PORT:8091}
+
+spring:
+  application:
+    name: notification-service
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+  kafka:
+    bootstrap-servers: ${KAFKA_BROKERS:localhost:29092}
+    consumer:
+      group-id: notification-service
+      auto-offset-reset: earliest   # a new group reads order history (positions override this: latest)
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    producer:                        # only used for the dead-letter topics
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+    listener:
+      missing-topics-fatal: false    # start even if Kafka is still creating topics
+
+quickdrop:
+  security:
+    jwk-set-uri: ${JWKS_URL:http://localhost:8081/realms/quickdrop/protocol/openid-connect/certs}
+    expected-issuer: ${EXPECTED_ISSUER:http://localhost:8081/realms/quickdrop}
+    # pages that may open the socket: the BFF's demo page and the React app (frontend, :3000)
+    allowed-origins: ${ALLOWED_ORIGINS:http://localhost:8080,http://localhost:3000}
+  tracking:
+    ttl: 24h   # a picture lives a day after its last change: a live view, not a record
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health, info, prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+logging:
+  structured:
+    format:
+      console: ecs

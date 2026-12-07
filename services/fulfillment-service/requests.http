@@ -1,0 +1,193 @@
+### fulfillment-service: one grocery order end to end (click the green ▶ next to each request, top to bottom).
+### Needs: docker compose infra up, inventory-service on :8088/:9088, catalog-service on :9086 (prices),
+###        fulfillment-service on :8089.
+### Demo store Vantaa-1 = 11111111-1111-1111-1111-111111111111
+### Milk  = 22222222-2222-2222-2222-222222222222 (shelf A-02-1)
+### Bread = 33333333-3333-3333-3333-333333333333 (shelf B-05-2)
+
+### 1. Log in as admin, picker and customer. Tokens are saved for the requests below (valid 5 minutes).
+POST http://localhost:8081/realms/quickdrop/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=password&client_id=quickdrop-dev-cli&username=admin@quickdrop.dev&password=password
+
+> {% client.global.set("adminToken", response.body.access_token);
+    client.test("admin login", () => client.assert(response.status === 200)); %}
+
+###
+POST http://localhost:8081/realms/quickdrop/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=password&client_id=quickdrop-dev-cli&username=picker@quickdrop.dev&password=password
+
+> {% client.global.set("pickerToken", response.body.access_token);
+    client.test("picker login", () => client.assert(response.status === 200)); %}
+
+###
+POST http://localhost:8081/realms/quickdrop/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=password&client_id=quickdrop-dev-cli&username=customer@quickdrop.dev&password=password
+
+> {% client.global.set("customerToken", response.body.access_token);
+    client.test("customer login", () => client.assert(response.status === 200)); %}
+
+### 2. Admin puts milk and bread on the shelf in inventory
+POST http://localhost:8088/api/inventory/stores/11111111-1111-1111-1111-111111111111/deliveries
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "productId": "22222222-2222-2222-2222-222222222222", "quantity": 10, "expiresOn": "2026-12-20" }
+
+> {% client.test("milk received", () => { client.assert(response.status === 204, "expected 204, got " + response.status); }); %}
+
+###
+POST http://localhost:8088/api/inventory/stores/11111111-1111-1111-1111-111111111111/deliveries
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "productId": "33333333-3333-3333-3333-333333333333", "quantity": 5, "expiresOn": "2026-12-10" }
+
+> {% client.test("bread received", () => { client.assert(response.status === 204, "expected 204, got " + response.status); }); %}
+
+### 3. Customer places an order: fulfillment asks catalog GetPrices (name + price per line, a snapshot),
+###    then inventory ReserveStock, both over gRPC with the customer's token.
+POST http://localhost:8089/api/fulfillment/orders
+Authorization: Bearer {{customerToken}}
+Content-Type: application/json
+
+{
+  "storeId": "11111111-1111-1111-1111-111111111111",
+  "lines": [
+    { "productId": "22222222-2222-2222-2222-222222222222", "quantity": 3 },
+    { "productId": "33333333-3333-3333-3333-333333333333", "quantity": 1 }
+  ]
+}
+
+> {% client.global.set("orderId", response.body.id);
+    client.test("order placed", () => {
+        client.assert(response.status === 201, "expected 201, got " + response.status);
+        client.assert(response.body.status === "PLACED");
+        client.assert(response.body.lines.length === 2);
+        client.assert(response.body.lines.every(l => l.unitPriceCents > 0 && l.name !== ""), "every line has a price and a name");
+        client.assert(response.body.subtotalCents > 0, "subtotal from catalog prices");
+    }); %}
+
+### 4. Inventory now shows 3 milk reserved
+GET http://localhost:8088/api/inventory/stores/11111111-1111-1111-1111-111111111111/stock?productId=22222222-2222-2222-2222-222222222222
+Authorization: Bearer {{adminToken}}
+
+### 5. Picker screen: queue of the store
+GET http://localhost:8089/api/fulfillment/stores/11111111-1111-1111-1111-111111111111/queue
+Authorization: Bearer {{pickerToken}}
+
+> {% client.test("queue", () => { client.assert(response.status === 200, "expected 200, got " + response.status); }); %}
+
+### 6. Picker takes the order
+POST http://localhost:8089/api/fulfillment/orders/{{orderId}}/start-picking
+Authorization: Bearer {{pickerToken}}
+
+> {% client.test("picking started", () => { client.assert(response.status === 200, "expected 200, got " + response.status); client.assert(response.body.status === "PICKING"); }); %}
+
+### 7. Pick list in walking order (aisle A before aisle B)
+GET http://localhost:8089/api/fulfillment/orders/{{orderId}}/pick-list
+Authorization: Bearer {{pickerToken}}
+
+> {% client.test("walking order", () => { client.assert(response.status === 200, "expected 200, got " + response.status); client.assert(response.body[0].location === "A-02-1" && response.body[1].location === "B-05-2", "aisle A before aisle B"); }); %}
+
+### 8. Only 2 milk on the shelf: pick 2, then mark the line short
+POST http://localhost:8089/api/fulfillment/orders/{{orderId}}/picks
+Authorization: Bearer {{pickerToken}}
+Content-Type: application/json
+
+{ "productId": "22222222-2222-2222-2222-222222222222", "quantity": 2 }
+
+> {% client.test("picked 2 milk", () => { client.assert(response.status === 200, "expected 200, got " + response.status); }); %}
+
+###
+POST http://localhost:8089/api/fulfillment/orders/{{orderId}}/shorts
+Authorization: Bearer {{pickerToken}}
+Content-Type: application/json
+
+{ "productId": "22222222-2222-2222-2222-222222222222" }
+
+> {% client.test("milk marked short", () => { client.assert(response.status === 200, "expected 200, got " + response.status); }); %}
+
+### 9. Pick the bread
+POST http://localhost:8089/api/fulfillment/orders/{{orderId}}/picks
+Authorization: Bearer {{pickerToken}}
+Content-Type: application/json
+
+{ "productId": "33333333-3333-3333-3333-333333333333", "quantity": 1 }
+
+> {% client.test("bread picked", () => { client.assert(response.status === 200, "expected 200, got " + response.status); }); %}
+
+### 10. Finish picking
+POST http://localhost:8089/api/fulfillment/orders/{{orderId}}/finish-picking
+Authorization: Bearer {{pickerToken}}
+
+> {% client.test("picking finished", () => { client.assert(response.status === 200, "expected 200, got " + response.status); client.assert(response.body.status === "PICKED"); }); %}
+
+### 11. Pack: fulfillment calls inventory CommitReservation with the PICKED quantities over gRPC
+POST http://localhost:8089/api/fulfillment/orders/{{orderId}}/pack
+Authorization: Bearer {{pickerToken}}
+
+> {% client.test("packed, only picked items committed", () => { client.assert(response.status === 200, "expected 200, got " + response.status); client.assert(response.body.status === "PACKED");
+    client.assert(response.body.chargedCents < response.body.subtotalCents, "the short-picked milk is not charged"); }); %}
+
+### 12. Inventory: 2 milk left the shelf, the short-picked 1 is back on sale (reserved 0)
+GET http://localhost:8088/api/inventory/stores/11111111-1111-1111-1111-111111111111/stock?productId=22222222-2222-2222-2222-222222222222
+Authorization: Bearer {{adminToken}}
+
+### 13. Hand the bag to a courier
+POST http://localhost:8089/api/fulfillment/orders/{{orderId}}/hand-over
+Authorization: Bearer {{pickerToken}}
+Content-Type: application/json
+
+{ "courierId": "courier-7" }
+
+> {% client.test("handed over", () => { client.assert(response.status === 200, "expected 200, got " + response.status); client.assert(response.body.status === "HANDED_OVER"); }); %}
+
+### 14. Customer sees the final order
+GET http://localhost:8089/api/fulfillment/orders/{{orderId}}
+Authorization: Bearer {{customerToken}}
+
+> {% client.test("customer sees final order", () => { client.assert(response.status === 200, "expected 200, got " + response.status); client.assert(response.body.courierId === "courier-7"); }); %}
+
+### --- things that should fail ---
+
+### Too much milk -> 409 Conflict (inventory said FAILED_PRECONDITION)
+POST http://localhost:8089/api/fulfillment/orders
+Authorization: Bearer {{customerToken}}
+Content-Type: application/json
+
+{ "storeId": "11111111-1111-1111-1111-111111111111",
+  "lines": [ { "productId": "22222222-2222-2222-2222-222222222222", "quantity": 999 } ] }
+
+> {% client.test("out of stock is 409", () => { client.assert(response.status === 409, "expected 409, got " + response.status); }); %}
+
+### A picker cannot place orders -> 403
+POST http://localhost:8089/api/fulfillment/orders
+Authorization: Bearer {{pickerToken}}
+Content-Type: application/json
+
+{}
+
+> {% client.test("pickers cannot order", () => { client.assert(response.status === 403, "expected 403, got " + response.status); }); %}
+
+### No token -> 401
+GET http://localhost:8089/api/fulfillment/orders/{{orderId}}
+
+
+> {% client.test("no token is 401", () => { client.assert(response.status === 401, "expected 401, got " + response.status); }); %}
+
+### MANUAL (no check): stop inventory-service (Ctrl+C), then run this -> 503 with Retry-After after 3 quick retries
+POST http://localhost:8089/api/fulfillment/orders
+Authorization: Bearer {{customerToken}}
+Content-Type: application/json
+
+{ "storeId": "11111111-1111-1111-1111-111111111111",
+  "lines": [ { "productId": "22222222-2222-2222-2222-222222222222", "quantity": 1 } ] }
+
+### Prometheus metrics (public): look for fulfillment_order_events_total and fulfillment_inventory_call_duration_seconds
+GET http://localhost:8089/metrics

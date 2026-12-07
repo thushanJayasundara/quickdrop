@@ -23,7 +23,7 @@ const store = "11111111-1111-1111-1111-111111111111"
 func newAPI(t *testing.T) (http.Handler, *app.Service) {
 	t.Helper()
 	svc := app.NewService(memory.New(), time.Now, 15*time.Minute)
-	return httpapi.New(svc, slog.New(slog.NewTextHandler(io.Discard, nil)), nil), svc
+	return httpapi.New(svc, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil), svc
 }
 
 // do sends a request straight into the handler: no server, no port (httptest).
@@ -116,7 +116,7 @@ func TestRoutesAskForTheRightRoles(t *testing.T) {
 		}
 	}
 	svc := app.NewService(memory.New(), time.Now, 15*time.Minute)
-	h := httpapi.New(svc, slog.New(slog.NewTextHandler(io.Discard, nil)), denyAll)
+	h := httpapi.New(svc, slog.New(slog.NewTextHandler(io.Discard, nil)), denyAll, nil)
 
 	if rec := do(h, "GET", "/healthz", ""); rec.Code != http.StatusOK {
 		t.Errorf("health = %d, want 200 without a token", rec.Code)
@@ -130,5 +130,33 @@ func TestRoutesAskForTheRightRoles(t *testing.T) {
 	do(h, "GET", "/api/inventory/stores/"+store+"/stock?productId="+uuid.NewString(), "")
 	if got := asked["GET GET /api/inventory/stores/{storeId}/stock"]; len(got) != 2 {
 		t.Errorf("stock asked for roles %v, want [ADMIN PICKER]", got)
+	}
+}
+
+func TestExpiringLotsEndpoint(t *testing.T) {
+	h, _ := newAPI(t)
+	milk := uuid.NewString()
+	soon := time.Now().UTC().AddDate(0, 0, 1).Format(time.DateOnly)
+	later := time.Now().UTC().AddDate(0, 0, 30).Format(time.DateOnly)
+	for _, d := range []string{soon, later} {
+		rec := do(h, http.MethodPost, "/api/inventory/stores/"+store+"/deliveries",
+			`{"productId":"`+milk+`","quantity":2,"expiresOn":"`+d+`"}`)
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("delivery: %d %s", rec.Code, rec.Body)
+		}
+	}
+
+	rec := do(h, http.MethodGet, "/api/inventory/stores/"+store+"/lots", "") // default: 3 days
+	var lots []map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &lots)
+	if rec.Code != http.StatusOK || len(lots) != 1 || lots[0]["expiresOn"] != soon || lots[0]["daysLeft"] != float64(1) {
+		t.Fatalf("lots: %d %v", rec.Code, lots)
+	}
+
+	if rec := do(h, http.MethodGet, "/api/inventory/stores/"+store+"/lots?expiringWithinDays=99", ""); rec.Code != http.StatusBadRequest {
+		t.Errorf("99 days: %d, want 400", rec.Code)
+	}
+	if rec := do(h, http.MethodGet, "/api/inventory/stores/"+store+"/lots?expiringWithinDays=soon", ""); rec.Code != http.StatusBadRequest {
+		t.Errorf("not a number: %d, want 400", rec.Code)
 	}
 }

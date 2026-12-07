@@ -1,0 +1,95 @@
+### replenishment-service: from sales to a purchase order to a delivery (click ▶ top to bottom).
+### Needs: infra up, inventory on :8088/:9088, replenishment on :8087 (./gradlew run).
+### Store Vantaa-1 = 11111111-1111-1111-1111-111111111111, milk = 22222222-2222-2222-2222-222222222222
+### On first start replenishment reads inventory.stock from the beginning, so the milk you sold
+### in the fulfillment demo is already in its sales history.
+
+### 1. Log in as admin
+POST http://localhost:8081/realms/quickdrop/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=password&client_id=quickdrop-dev-cli&username=admin@quickdrop.dev&password=password
+
+> {% client.global.set("adminToken", response.body.access_token);
+    client.test("admin login", () => client.assert(response.status === 200)); %}
+
+### 2. Milk's reorder policy (seeded: 2 days lead time, trays of 12)
+GET http://localhost:8087/api/replenishment/stores/11111111-1111-1111-1111-111111111111/products/22222222-2222-2222-2222-222222222222/policy
+Authorization: Bearer {{adminToken}}
+
+> {% client.test("policy", () => client.assert(response.status === 200 && response.body.packSize === 12)); %}
+
+### 3. Pretend the supplier is slow: 10 days lead time makes the reorder point high enough to order now
+PUT http://localhost:8087/api/replenishment/stores/11111111-1111-1111-1111-111111111111/products/22222222-2222-2222-2222-222222222222/policy
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "leadTimeDays": 60, "reviewPeriodDays": 1, "serviceLevelZ": 1.65, "packSize": 12, "minOrderPacks": 1 }
+
+> {% client.test("policy changed", () => client.assert(response.status === 200)); %}
+
+### 4. Run the decision now (the Kafka consumer also runs it after every sale).
+###    201 = suggestion created; 204 = no order needed or one is already open (see step 5).
+POST http://localhost:8087/api/replenishment/stores/11111111-1111-1111-1111-111111111111/products/22222222-2222-2222-2222-222222222222/check
+Authorization: Bearer {{adminToken}}
+
+> {% client.test("check ran", () => client.assert(response.status === 201 || response.status === 204)); %}
+
+### 5. Open suggestions: the reason says why (position, reorder point, demand per day)
+GET http://localhost:8087/api/replenishment/stores/11111111-1111-1111-1111-111111111111/purchase-orders?status=SUGGESTED
+Authorization: Bearer {{adminToken}}
+
+> {% client.global.set("poId", response.body[0].id);
+    client.test("one suggestion", () => client.assert(response.status === 200 && response.body.length === 1)); %}
+
+### 6. Buyer approves it (the quantity could be changed here)
+POST http://localhost:8087/api/replenishment/purchase-orders/{{poId}}/approve
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{}
+
+> {% client.test("ordered", () => client.assert(response.status === 200 && response.body.status === "ORDERED")); %}
+
+### 7. The truck arrives: inventory receives the delivery WITH the purchase order id.
+###    inventory → Kafka StockReceived(refId = purchase order) → replenishment marks it RECEIVED.
+POST http://localhost:8088/api/inventory/stores/11111111-1111-1111-1111-111111111111/deliveries
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "productId": "22222222-2222-2222-2222-222222222222", "quantity": 24, "expiresOn": "2026-12-20", "purchaseOrderId": "{{poId}}" }
+
+> {% client.test("delivery received in inventory", () => client.assert(response.status === 204)); %}
+
+### 8. A second or two later: RECEIVED (run again if it still says ORDERED)
+GET http://localhost:8087/api/replenishment/purchase-orders/{{poId}}
+Authorization: Bearer {{adminToken}}
+
+> {% client.test("received via Kafka", () => client.assert(response.body.status === "RECEIVED")); %}
+
+### 9. Put the policy back
+PUT http://localhost:8087/api/replenishment/stores/11111111-1111-1111-1111-111111111111/products/22222222-2222-2222-2222-222222222222/policy
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "leadTimeDays": 2, "reviewPeriodDays": 1, "serviceLevelZ": 1.65, "packSize": 12, "minOrderPacks": 1 }
+
+### --- should fail ---
+
+### No token -> 401
+GET http://localhost:8087/api/replenishment/stores/11111111-1111-1111-1111-111111111111/purchase-orders
+
+> {% client.test("401", () => client.assert(response.status === 401)); %}
+
+### Invalid policy -> 422
+PUT http://localhost:8087/api/replenishment/stores/11111111-1111-1111-1111-111111111111/products/22222222-2222-2222-2222-222222222222/policy
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "leadTimeDays": -1 }
+
+> {% client.test("422", () => client.assert(response.status === 422)); %}
+
+### Prometheus metrics (public): replenishment_stock_events_total, replenishment_purchase_order_events_total,
+### replenishment_dead_letters_total, ktor_http_server_requests_seconds, jvm_memory_used_bytes ...
+GET http://localhost:8087/metrics

@@ -1,0 +1,219 @@
+### courier-service: one grocery delivery end to end (click the green ▶ next to each request, top to bottom).
+### Needs: docker compose infra + apps up (inventory, catalog, fulfillment, courier-service on :8090).
+### Demo store Vantaa-1 = 11111111-1111-1111-1111-111111111111 at Tikkurila (60.2925, 25.0440)
+### The 5 simulated couriers cruise 0.2-2.5 km away; our real courier waits AT the store door, so is nearest.
+### The run expects our courier to start FREE. If a run stopped halfway (courier still busy), reset first:
+###   docker compose -f infra/docker-compose.yml exec postgres psql -U quickdrop -d courier_db -c "TRUNCATE assignments, couriers, outbox, processed_events"
+###   docker compose -f infra/docker-compose.yml restart courier-service     (the simulated couriers register again)
+
+### 1. Log in as admin, picker, customer and courier (tokens valid 5 minutes)
+POST http://localhost:8081/realms/quickdrop/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=password&client_id=quickdrop-dev-cli&username=admin@quickdrop.dev&password=password
+
+> {% client.global.set("adminToken", response.body.access_token);
+    client.test("admin login", () => client.assert(response.status === 200)); %}
+
+###
+POST http://localhost:8081/realms/quickdrop/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=password&client_id=quickdrop-dev-cli&username=picker@quickdrop.dev&password=password
+
+> {% client.global.set("pickerToken", response.body.access_token);
+    client.test("picker login", () => client.assert(response.status === 200)); %}
+
+###
+POST http://localhost:8081/realms/quickdrop/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=password&client_id=quickdrop-dev-cli&username=customer@quickdrop.dev&password=password
+
+> {% client.global.set("customerToken", response.body.access_token);
+    client.test("customer login", () => client.assert(response.status === 200)); %}
+
+###
+POST http://localhost:8081/realms/quickdrop/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=password&client_id=quickdrop-dev-cli&username=courier@quickdrop.dev&password=password
+
+> {% client.global.set("courierToken", response.body.access_token);
+    client.test("courier login", () => client.assert(response.status === 200)); %}
+
+### 2. The courier starts a shift on a bike...
+POST http://localhost:8090/api/couriers/me/online
+Authorization: Bearer {{courierToken}}
+Content-Type: application/json
+
+{ "vehicle": "BIKE" }
+
+> {% client.global.set("courierId", response.body.id);
+    client.test("online", () => { client.assert(response.status === 200, "expected 200, got " + response.status);
+        client.assert(response.body.status === "AVAILABLE" || response.body.status === "BUSY"); }); %}
+
+### ...and is waiting right at the store door
+PUT http://localhost:8090/api/couriers/me/location
+Authorization: Bearer {{courierToken}}
+Content-Type: application/json
+
+{ "lat": 60.29252, "lng": 25.04402 }
+
+> {% client.test("location saved", () => { client.assert(response.status === 204, "expected 204, got " + response.status); }); %}
+
+### 3. Store screen: free couriers near the store, nearest first (ours first, then the simulated ones)
+GET http://localhost:8090/api/couriers/nearby?lat=60.2925&lng=25.044&radius=3000
+Authorization: Bearer {{pickerToken}}
+
+> {% client.test("our courier is nearest", () => { client.assert(response.status === 200, "expected 200, got " + response.status);
+    client.assert(response.body[0].courierId === client.global.get("courierId"), "first = our courier"); }); %}
+
+### 4. Stock and an order (same as fulfillment's requests.http, short)
+POST http://localhost:8088/api/inventory/stores/11111111-1111-1111-1111-111111111111/deliveries
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{ "productId": "33333333-3333-3333-3333-333333333333", "quantity": 5, "expiresOn": "2026-12-20" }
+
+###
+POST http://localhost:8089/api/fulfillment/orders
+Authorization: Bearer {{customerToken}}
+Content-Type: application/json
+
+{ "storeId": "11111111-1111-1111-1111-111111111111",
+  "lines": [ { "productId": "33333333-3333-3333-3333-333333333333", "quantity": 1 } ] }
+
+> {% client.global.set("orderId", response.body.id);
+    client.test("order placed", () => { client.assert(response.status === 201, "expected 201, got " + response.status); }); %}
+
+### 5. Picker picks and packs. Packing publishes OrderPacked -> courier-service dispatches.
+POST http://localhost:8089/api/fulfillment/orders/{{orderId}}/start-picking
+Authorization: Bearer {{pickerToken}}
+
+###
+POST http://localhost:8089/api/fulfillment/orders/{{orderId}}/picks
+Authorization: Bearer {{pickerToken}}
+Content-Type: application/json
+
+{ "productId": "33333333-3333-3333-3333-333333333333", "quantity": 1 }
+
+###
+POST http://localhost:8089/api/fulfillment/orders/{{orderId}}/finish-picking
+Authorization: Bearer {{pickerToken}}
+
+###
+POST http://localhost:8089/api/fulfillment/orders/{{orderId}}/pack
+Authorization: Bearer {{pickerToken}}
+
+> {% client.test("packed", () => { client.assert(response.status === 200, "expected 200, got " + response.status); client.assert(response.body.status === "PACKED"); }); %}
+
+### 6. Who is coming for the bag? (OrderPacked -> Kafka -> courier-service: about a second after packing)
+< {% // Kafka is asynchronous: give the event ~2 s to travel (Run All sends requests milliseconds apart)
+    const until = Date.now() + 2000; while (Date.now() < until) {} %}
+GET http://localhost:8090/api/couriers/orders/{{orderId}}/assignment
+Authorization: Bearer {{pickerToken}}
+
+> {% client.global.set("assignmentId", response.body.id);
+    client.test("our courier is assigned", () => { client.assert(response.status === 200, "expected 200 (wait a second and retry), got " + response.status);
+        client.assert(response.body.status === "ASSIGNED");
+        client.assert(response.body.courierId === client.global.get("courierId"), "the nearest courier got it"); }); %}
+
+### 7. The courier app shows the job; the courier taps "I'm at the store"
+GET http://localhost:8090/api/couriers/me/assignment
+Authorization: Bearer {{courierToken}}
+
+> {% client.test("my job", () => { client.assert(response.status === 200, "expected 200, got " + response.status); client.assert(response.body.orderId === client.global.get("orderId")); }); %}
+
+###
+POST http://localhost:8090/api/couriers/me/assignments/{{assignmentId}}/arrived
+Authorization: Bearer {{courierToken}}
+
+> {% client.test("arrived", () => { client.assert(response.status === 200, "expected 200, got " + response.status); client.assert(response.body.status === "AT_PICKUP"); }); %}
+
+### 8. Delivered before getting the bag -> 409
+POST http://localhost:8090/api/couriers/me/assignments/{{assignmentId}}/delivered
+Authorization: Bearer {{courierToken}}
+
+> {% client.test("no bag yet is 409", () => { client.assert(response.status === 409, "expected 409, got " + response.status); }); %}
+
+### 9. The bag changes hands in fulfillment (the courier's own token: courierId comes from it)
+###    -> OrderHandedOver -> courier-service marks the delivery PICKED_UP
+POST http://localhost:8089/api/fulfillment/orders/{{orderId}}/hand-over
+Authorization: Bearer {{courierToken}}
+
+> {% client.test("handed over", () => { client.assert(response.status === 200, "expected 200, got " + response.status);
+    client.assert(response.body.courierId === client.global.get("courierId")); }); %}
+
+### (OrderHandedOver -> Kafka -> courier-service marks it PICKED_UP)
+< {% // Kafka is asynchronous: give the event ~2 s to travel (Run All sends requests milliseconds apart)
+    const until = Date.now() + 2000; while (Date.now() < until) {} %}
+GET http://localhost:8090/api/couriers/me/assignment
+Authorization: Bearer {{courierToken}}
+
+> {% client.test("on the way", () => { client.assert(response.status === 200, "expected 200, got " + response.status); client.assert(response.body.status === "PICKED_UP", "got " + response.body.status); }); %}
+
+### 10. At the customer's door: delivered, the courier is free again
+PUT http://localhost:8090/api/couriers/me/location
+Authorization: Bearer {{courierToken}}
+Content-Type: application/json
+
+{ "lat": 60.2990, "lng": 25.0601 }
+
+###
+POST http://localhost:8090/api/couriers/me/assignments/{{assignmentId}}/delivered
+Authorization: Bearer {{courierToken}}
+
+> {% client.test("delivered", () => { client.assert(response.status === 200, "expected 200, got " + response.status); client.assert(response.body.status === "DELIVERED"); }); %}
+
+###
+GET http://localhost:8090/api/couriers/me
+Authorization: Bearer {{courierToken}}
+
+> {% client.test("free again", () => { client.assert(response.status === 200); client.assert(response.body.status === "AVAILABLE"); }); %}
+
+### 11. Ops numbers
+GET http://localhost:8090/api/couriers/stats
+Authorization: Bearer {{pickerToken}}
+
+> {% client.test("stats", () => { client.assert(response.status === 200, "expected 200, got " + response.status); client.assert(response.body.available >= 1); }); %}
+
+### 12. End of shift
+POST http://localhost:8090/api/couriers/me/offline
+Authorization: Bearer {{courierToken}}
+
+> {% client.test("offline", () => { client.assert(response.status === 200); client.assert(response.body.status === "OFFLINE"); }); %}
+
+### --- things that should fail ---
+
+### A picker is not a courier -> 403
+POST http://localhost:8090/api/couriers/me/online
+Authorization: Bearer {{pickerToken}}
+
+> {% client.test("pickers cannot drive", () => { client.assert(response.status === 403, "expected 403, got " + response.status); }); %}
+
+### Customers cannot see where couriers are -> 403
+GET http://localhost:8090/api/couriers/nearby?lat=60.2925&lng=25.044
+Authorization: Bearer {{customerToken}}
+
+> {% client.test("no courier map for customers", () => { client.assert(response.status === 403, "expected 403, got " + response.status); }); %}
+
+### Offline couriers do not send locations -> 409
+PUT http://localhost:8090/api/couriers/me/location
+Authorization: Bearer {{courierToken}}
+Content-Type: application/json
+
+{ "lat": 60.29, "lng": 25.05 }
+
+> {% client.test("offline location is 409", () => { client.assert(response.status === 409, "expected 409, got " + response.status); }); %}
+
+### No token -> 401
+GET http://localhost:8090/api/couriers/me
+
+> {% client.test("no token is 401", () => { client.assert(response.status === 401, "expected 401, got " + response.status); }); %}
+
+### Through the gateway (after logging in at http://localhost:8080 in the browser, open this there):
+### http://localhost:8080/api/couriers/stats  (needs PICKER or ADMIN; admin@quickdrop.dev works)
+
+### Prometheus metrics (public): courier_dispatch_total, courier_couriers, courier_waiting_orders, ...
+GET http://localhost:8090/metrics

@@ -1,5 +1,9 @@
 # quickdrop architecture
 
+![Front end to back end](diagrams/frontend-to-backend.svg)
+
+![Backend service communication](diagrams/backend-communication.svg)
+
 This document holds the full design. Short reasons for each big choice are in [adr/](adr).
 
 ## 1. Domains and services
@@ -27,7 +31,7 @@ Identity is handled by **Keycloak** (users, passwords, roles, tokens). `user-ser
 | keycloak | 8081 | — |
 | user-service | 8082 | — |
 | notification-service | 8083 | — |
-| venue-service | 8084 | — |
+| venue-service | 8084 | 9084 |
 | order-service | 8085 | — |
 | catalog-service | 8086 | 9086 |
 | replenishment-service | 8087 | — |
@@ -82,6 +86,8 @@ Java / Kotlin layout:
 
 ## 3. Communication
 
+Diagrams: [communication.md](communication.md) (platform map and one grocery order end to end).
+
 ### gRPC (needs an answer now)
 
 | Caller → callee | Calls |
@@ -89,6 +95,7 @@ Java / Kotlin layout:
 | fulfillment → inventory | `ReserveStock`, `CommitReservation`, `ReleaseReservation`, `GetPickLocations` |
 | fulfillment → catalog | `GetPrices` |
 | replenishment → inventory | `GetStockLevels` |
+| order → venue | `GetMenuQuote`, `GetMyVenues` (the customer's / kitchen user's own token is passed on) |
 
 ### Kafka (this happened)
 
@@ -99,7 +106,7 @@ Java / Kotlin layout:
 | `replenishment.purchase-orders` | purchaseOrderId | PurchaseOrderCreated, PurchaseOrderReceived |
 | `catalog.prices` | storeId:productId | PriceChanged |
 | `restaurant.orders` | orderId | OrderPlaced, OrderAccepted, OrderPickedUp, OrderDelivered, OrderCancelled |
-| `courier.dispatch` | orderId | CourierAssigned, CourierArrived |
+| `courier.dispatch` | orderId | CourierAssigned, CourierArrived, DeliveryCompleted, DispatchCancelled |
 | `courier.locations` | courierId | CourierLocationUpdated |
 | `user.profiles` | userId | UserRegistered |
 
@@ -138,16 +145,16 @@ Reliability rules:
 
 ### Restaurant order
 
-1. Customer orders: order-service `POST /orders` → `OrderPlaced`.
+1. Customer orders: order-service `POST /api/restaurant-orders` → venue `GetMenuQuote` (gRPC, prices and availability now) → `OrderPlaced`.
 2. Restaurant accepts → `OrderAccepted`.
 3. courier-service assigns the nearest free courier → `CourierAssigned`.
 4. Pickup and delivery → `OrderPickedUp`, `OrderDelivered`.
 
-Restaurant order states: `PLACED → ACCEPTED → COURIER_ASSIGNED → PICKED_UP → DELIVERED`, with `CANCELLED` allowed before pickup.
+Restaurant order states: `PLACED → ACCEPTED → READY → PICKED_UP → DELIVERED`, with `CANCELLED` (customer while placed, kitchen until pickup). The courier (assigned, at the door) is tracked beside the status, from `courier.dispatch`; the bag is handed over only when READY and the courier is at the door.
 
 ### Replenishment loop
 
-1. replenishment consumes `StockCommitted` and adds it to `daily_sales` (MongoDB).
+1. replenishment consumes `StockCommitted` and adds it to `daily_sales` (Postgres, see ADR 0008).
 2. Forecast job (scheduled or button): moving average / simple exponential smoothing.
 3. Reorder point = average daily demand × lead time + safety stock.
 4. If on hand + on order ≤ reorder point → purchase order rounded up to the vendor pack size → `PurchaseOrderCreated`.
@@ -202,7 +209,7 @@ WHERE store_id = :store AND product_id = :product AND on_hand - reserved >= :qty
 
 `products` (id, sku, name, category, shelf_life_days) · `store_prices` (store_id, product_id, base_price_cents, current_price_cents) · `markdown_rules` (category, days_before_expiry, discount_pct)
 
-### replenishment_db + MongoDB (replenishment-service)
+### replenishment_db (replenishment-service)
 
 Postgres: `vendors` · `vendor_products` (vendor_id, product_id, cost_cents, lead_time_days, pack_size) · `reorder_params` (store_id, product_id, safety_stock) · `purchase_orders` · `purchase_order_lines`
 
@@ -210,7 +217,7 @@ MongoDB: `daily_sales` {storeId, productId, date, qty} · `forecasts` {storeId, 
 
 ### venue_db, order_db, courier_db
 
-- `venues` (id, name, address, lat, lng, is_open, owner_user_id) · `menu_items` (id, venue_id, name, price_cents, available)
+- `venues` (id, name, cuisine, address, lat, lng, is_open, prep_minutes, version) · `menu_items` (id, venue_id, name, description, category, price_cents, available, version) · `venue_staff` (venue_id, user_id) · `venue_invites` (venue_id, email): staff are invited by email and linked to their Keycloak id on their first verified login
 - `orders` (id, customer_id, venue_id, status, subtotal_cents, delivery_fee_cents, delivery_lat, delivery_lng, courier_id, version, created_at) · `order_items` (name_snapshot, unit_price_cents, quantity) · `order_status_history`
 - `couriers` (id, user_id, vehicle, status) · `assignments` (id, order_id, order_type, courier_id, status, assigned_at); live positions in Redis GEO (`GEOADD`, `GEOSEARCH`)
 

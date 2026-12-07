@@ -38,6 +38,7 @@ type InventoryServiceClient interface {
 	// existing reservation. FAILED_PRECONDITION if there is not enough stock.
 	ReserveStock(ctx context.Context, in *ReserveStockRequest, opts ...grpc.CallOption) (*ReserveStockResponse, error)
 	// The order was packed: reserved items leave the shelf, oldest lots first. Idempotent.
+	// With picked lines (short picks), only those leave the shelf; the rest goes back on sale.
 	CommitReservation(ctx context.Context, in *CommitReservationRequest, opts ...grpc.CallOption) (*CommitReservationResponse, error)
 	// The order was cancelled: reserved stock goes back on sale. Idempotent.
 	ReleaseReservation(ctx context.Context, in *ReleaseReservationRequest, opts ...grpc.CallOption) (*ReleaseReservationResponse, error)
@@ -113,6 +114,7 @@ type InventoryServiceServer interface {
 	// existing reservation. FAILED_PRECONDITION if there is not enough stock.
 	ReserveStock(context.Context, *ReserveStockRequest) (*ReserveStockResponse, error)
 	// The order was packed: reserved items leave the shelf, oldest lots first. Idempotent.
+	// With picked lines (short picks), only those leave the shelf; the rest goes back on sale.
 	CommitReservation(context.Context, *CommitReservationRequest) (*CommitReservationResponse, error)
 	// The order was cancelled: reserved stock goes back on sale. Idempotent.
 	ReleaseReservation(context.Context, *ReleaseReservationRequest) (*ReleaseReservationResponse, error)
