@@ -1,5 +1,9 @@
 # quickdrop architecture
 
+![Front end to back end](diagrams/frontend-to-backend.svg)
+
+![Backend service communication](diagrams/backend-communication.svg)
+
 This document holds the full design. Short reasons for each big choice are in [adr/](adr).
 
 ## 1. Domains and services
