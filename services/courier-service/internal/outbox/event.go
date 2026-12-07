@@ -5,6 +5,7 @@
 package outbox
 
 import (
+	"context"
 	"encoding/json"
 	"time"
 )
@@ -29,4 +30,14 @@ func (e Event) Envelope() ([]byte, error) {
 		Version     int             `json:"version"`
 		Payload     json.RawMessage `json:"payload"`
 	}{e.ID, e.EventType, e.CreatedAt.UTC(), e.AggregateID, 1, e.Payload})
+}
+
+// Store claims unpublished events (implemented by the postgres adapter).
+type Store interface {
+	ProcessOutboxBatch(ctx context.Context, limit int, publish func(context.Context, []Event) error) (int, error)
+}
+
+// Publisher sends events to the broker (Kafka in production, a fake in tests).
+type Publisher interface {
+	Publish(ctx context.Context, events []Event) error
 }

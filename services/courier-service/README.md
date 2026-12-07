@@ -42,14 +42,28 @@ no going offline with a bag; no cancel after pickup (that needs a human).
 | Step | What | Status |
 |---|---|---|
 | K1 | Domain rules and use cases with in-memory adapters, unit tests | done |
-| K2 | Postgres (couriers, assignments, pickups, outbox) + Redis GEO, integration tests, parallel-claim test | next |
-| K3 | Kafka: consume `fulfillment.orders` (idempotent, DLQ), outbox relay to `courier.dispatch`, live `courier.locations` | |
+| K2 | Postgres (couriers, assignments, pickups, outbox) + Redis GEO, integration tests, parallel-claim test | done |
+| K3 | Kafka: consume `fulfillment.orders` (idempotent, DLQ), outbox relay to `courier.dispatch`, live `courier.locations` | next |
 | K4 | REST API with Keycloak JWT (COURIER role), retry job, location simulator, metrics | |
 | K5 | Dockerfile, compose, CI, Prometheus/Grafana, gateway route, requests.http | |
+
+## Storage
+
+| Where | What | Why |
+|---|---|---|
+| Postgres `courier_db` | `couriers` (status, version), `assignments`, `pickups`, `outbox`, `processed_events` | the truth: who is busy, every delivery step |
+| Redis `courier:geo:all` / `courier:geo:free` / `courier:seen` | live positions, the free set, last update time | fast nearest search (`GEOSEARCH`), cheap frequent writes |
+
+Safety nets in the schema: `order_id` is unique (one assignment per order); a unique partial index allows only
+one active delivery per courier; a CHECK keeps `status = BUSY` and `assignment_id` in step.
 
 ## Run the tests
 
 ```bash
 cd services/courier-service
-go test ./...
+go test ./...                                   # unit tests, no Docker
+go test -tags=integration ./...                 # + Postgres and Redis in Docker (Testcontainers)
 ```
+
+`TestParallelDispatchNeverGivesACourierTwoOrders`: 50 orders packed at the same moment, 10 free couriers,
+real Postgres row locks. Exactly 10 orders get a courier, nobody gets two, 40 wait.
