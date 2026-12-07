@@ -19,6 +19,7 @@ quickdrop:
     replenishment: ${REPLENISHMENT_SERVICE_URL:http://localhost:8087}
     inventory: ${INVENTORY_SERVICE_URL:http://localhost:8088}
     fulfillment: ${FULFILLMENT_SERVICE_URL:http://localhost:8089}
+    couriers: ${COURIER_SERVICE_URL:http://localhost:8090}
   keycloak:
     # The browser is sent here to log in: must be the address YOUR browser can open.
     public-url: ${KEYCLOAK_PUBLIC_URL:http://localhost:8081}
@@ -92,6 +93,10 @@ spring:
           uri: ${quickdrop.services.fulfillment}
           predicates:
             - Path=/api/fulfillment/**
+        - id: courier-service
+          uri: ${quickdrop.services.couriers}
+          predicates:
+            - Path=/api/couriers/**
 
 management:
   endpoints:

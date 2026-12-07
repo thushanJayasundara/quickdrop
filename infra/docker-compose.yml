@@ -247,6 +247,31 @@ services:
       - "8086:8086"   # REST + /metrics
       - "9086:9086"   # gRPC
 
+  courier-service:
+    profiles: ["apps"]
+    build: ../services/courier-service
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully   # its DLQ topic must exist (auto-create is off)
+      keycloak:
+        condition: service_started
+    environment:
+      DATABASE_URL: postgres://quickdrop:quickdrop@postgres:5432/courier_db?sslmode=disable
+      REDIS_ADDR: redis:6379                        # live map (GEO sets)
+      KAFKA_BROKERS: kafka:9092
+      JWKS_URL: http://keycloak:8080/realms/quickdrop/protocol/openid-connect/certs
+      EXPECTED_ISSUER: http://localhost:8081/realms/quickdrop
+      SIMULATOR_COURIERS: "5"                       # fake couriers around Vantaa-1 for the demo
+      SIMULATOR_SPEEDUP: "5"
+    ports:
+      - "8090:8090"   # REST + /metrics
+
   bff-gateway:
     profiles: ["apps"]
     build: ../services/bff-gateway
@@ -266,6 +291,7 @@ services:
       REPLENISHMENT_SERVICE_URL: http://replenishment-service:8087
       INVENTORY_SERVICE_URL: http://inventory-service:8088
       FULFILLMENT_SERVICE_URL: http://fulfillment-service:8089
+      COURIER_SERVICE_URL: http://courier-service:8090
       MANAGEMENT_OTLP_TRACING_ENDPOINT: http://otel-collector:4318/v1/traces
     ports:
       - "8080:8080"   # the only port the browser needs: demo page + /api/**

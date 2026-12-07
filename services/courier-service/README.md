@@ -45,7 +45,7 @@ no going offline with a bag; no cancel after pickup (that needs a human).
 | K2 | Postgres (couriers, assignments, pickups, outbox) + Redis GEO, integration tests, parallel-claim test | done |
 | K3 | Kafka: consume `fulfillment.orders` (idempotent, DLQ), outbox relay to `courier.dispatch`, live `courier.locations` | done |
 | K4 | REST API with Keycloak JWT (COURIER role), retry job, location simulator, metrics | done |
-| K5 | Dockerfile, compose, CI, Prometheus/Grafana, gateway route, requests.http | next |
+| K5 | Dockerfile, compose, CI, Prometheus/Grafana, gateway route, requests.http | done |
 
 ## REST API (port 8090)
 
@@ -103,6 +103,18 @@ customer address and deliver. `SIMULATOR_SPEEDUP=5` makes them five times faster
 
 Safety nets in the schema: `order_id` is unique (one assignment per order); a unique partial index allows only
 one active delivery per courier; a CHECK keeps `status = BUSY` and `assignment_id` in step.
+
+## Run
+
+```bash
+docker compose -f infra/docker-compose.yml --profile apps up -d --build courier-service   # from the repo root
+# or locally: SIMULATOR_COURIERS=5 go run ./cmd/courier
+```
+
+- `requests.http`: one delivery end to end (stock → order → pick → pack → courier assigned → arrived → hand-over → delivered).
+- Through the gateway: `http://localhost:8080/api/couriers/**` (route `courier-service`).
+- Grafana (http://localhost:3001) → quickdrop · Global Marts → row **Couriers**.
+- CI: `.github/workflows/courier-service.yml`, path filter `services/courier-service/**`.
 
 ## Run the tests
 
