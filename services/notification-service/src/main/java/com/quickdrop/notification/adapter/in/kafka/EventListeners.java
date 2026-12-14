@@ -1,6 +1,7 @@
 package com.quickdrop.notification.adapter.in.kafka;
 
 import com.quickdrop.notification.application.port.in.HandleEventsUseCase;
+import com.quickdrop.notification.application.port.in.HandleOfferEventsUseCase;
 import org.springframework.kafka.annotation.KafkaListener;
 
 /**
@@ -14,10 +15,12 @@ import org.springframework.kafka.annotation.KafkaListener;
 public class EventListeners {
 
     private final HandleEventsUseCase events;
+    private final HandleOfferEventsUseCase offers;
     private final EventDecoder decoder;
 
-    public EventListeners(HandleEventsUseCase events, EventDecoder decoder) {
+    public EventListeners(HandleEventsUseCase events, HandleOfferEventsUseCase offers, EventDecoder decoder) {
         this.events = events;
+        this.offers = offers;
         this.decoder = decoder;
     }
 
@@ -26,9 +29,11 @@ public class EventListeners {
         events.onOrderEvent(decoder.orderEvent(value));
     }
 
+    /** One event can feed both: the customer's picture (delivery steps) and a courier's offer card. */
     @KafkaListener(topics = "courier.dispatch")
     public void onDispatchEvent(String value) {
         decoder.dispatchEvent(value).ifPresent(events::onDispatchEvent);
+        decoder.offerEvent(value).ifPresent(offers::onOfferEvent);
     }
 
     /**

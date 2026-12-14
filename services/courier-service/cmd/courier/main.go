@@ -85,7 +85,11 @@ func run(log *slog.Logger) error {
 
 	// --- application core ---
 	svc := app.NewService(store, positions, locations, telemetry.Observer{},
-		app.Config{SearchRadiusMeters: cfg.SearchRadius, MaxCandidates: 10, MaxPositionAge: cfg.MaxPositionAge},
+		app.Config{
+			Mode: app.DispatchMode(cfg.DispatchMode), SearchRadiusMeters: cfg.SearchRadius, MaxCandidates: 10,
+			MaxPositionAge: cfg.MaxPositionAge, OfferTTL: cfg.OfferTTL,
+			Pay: domain.PayRules{BaseCents: int64(cfg.PayBaseCents), PerKmCents: int64(cfg.PayPerKmCents)},
+		},
 		time.Now, ids.New, log)
 
 	// --- security ---
@@ -139,10 +143,12 @@ func run(log *slog.Logger) error {
 		return relay.Run(ctx)
 	})
 	g.Go(func() error { return scheduler.RetryWaiting(ctx, svc, cfg.RetryInterval, log) })
+	g.Go(func() error { return scheduler.ExpireOffers(ctx, svc, cfg.OfferExpiry, log) })
 	g.Go(func() error { return scheduler.RefreshStats(ctx, svc, 5*time.Second, telemetry.SetStats, log) })
 	g.Go(func() error { return sim.Run(ctx) })
 	g.Go(func() error {
-		log.Info("HTTP listening", "port", cfg.HTTPPort, "auth", cfg.AuthEnabled, "simulated_couriers", cfg.SimCouriers)
+		log.Info("HTTP listening", "port", cfg.HTTPPort, "auth", cfg.AuthEnabled, "simulated_couriers", cfg.SimCouriers,
+			"dispatch_mode", cfg.DispatchMode, "offer_ttl", cfg.OfferTTL.String())
 		if err := httpServer.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 			return err // e.g. port already in use: stop the whole service
 		}

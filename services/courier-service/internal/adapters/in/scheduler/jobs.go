@@ -1,4 +1,5 @@
-// Package scheduler runs the background jobs: retry waiting orders, refresh the stats gauges.
+// Package scheduler runs the background jobs: retry waiting orders, expire unanswered offers,
+// refresh the stats gauges.
 package scheduler
 
 import (
@@ -19,6 +20,20 @@ func RetryWaiting(ctx context.Context, svc *app.Service, interval time.Duration,
 		}
 		if n > 0 {
 			log.Info("waiting orders got a courier", "count", n)
+		}
+	})
+}
+
+// ExpireOffers hands back offers nobody answered in time, so the order moves to the next
+// courier. Every second: a courier sees "30 s" and the order must not wait much longer.
+func ExpireOffers(ctx context.Context, svc *app.Service, interval time.Duration, log *slog.Logger) error {
+	return every(ctx, interval, func() {
+		n, err := svc.ExpireOffers(ctx, 50)
+		if err != nil && ctx.Err() == nil {
+			log.Warn("offer expiry failed", "err", err)
+		}
+		if n > 0 {
+			log.Info("unanswered offers moved on", "count", n)
 		}
 	})
 }

@@ -21,6 +21,10 @@ type Store interface {
 	AssignmentForOrder(ctx context.Context, orderID string) (*domain.Assignment, error)
 	// WaitingAssignments returns orders still without a courier, oldest first.
 	WaitingAssignments(ctx context.Context, limit int) ([]*domain.Assignment, error)
+	// OfferForCourier returns the order offered to this courier right now (domain.ErrNotFound if none).
+	OfferForCourier(ctx context.Context, courierID string) (*domain.Assignment, error)
+	// ExpiredOffers returns OFFERED assignments whose deadline is at or before now, oldest deadline first.
+	ExpiredOffers(ctx context.Context, now time.Time, limit int) ([]*domain.Assignment, error)
 	Pickup(ctx context.Context, id string) (domain.Pickup, error)
 	// SavePickup adds or moves a pickup point. Restaurants arrive this way: their location comes
 	// with their first accepted order (OrderAccepted), so courier-service never calls venue-service.
@@ -56,6 +60,8 @@ type Tx interface {
 	UpdateCourier(ctx context.Context, c *domain.Courier) error
 	// InsertAssignment returns domain.ErrConflict if the order already has one.
 	InsertAssignment(ctx context.Context, a *domain.Assignment) error
+	// UpdateAssignment saves with a version check. domain.ErrConflict also when the courier
+	// would get a second active delivery or a second open offer (unique indexes).
 	UpdateAssignment(ctx context.Context, a *domain.Assignment) error
 	AddEvents(ctx context.Context, events ...outbox.Event) error
 }

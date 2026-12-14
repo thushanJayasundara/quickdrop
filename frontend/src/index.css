@@ -170,3 +170,13 @@ h2 .small { font-weight: 400; }
 .page-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .5rem 1rem; }
 .page-head h1 { margin-bottom: .25rem; }
 .store-picker select { margin-left: .25rem; }
+
+/* rider: the offer card */
+.rider { display: grid; gap: 1rem; max-width: 34rem; }
+.rider-where p { margin: .35rem 0 0; }
+.offer-card { border: 2px solid var(--accent); }
+.offer-card header { display: flex; justify-content: space-between; align-items: baseline; }
+.offer-card .pay { font-size: 2.4rem; font-weight: 700; margin: .25rem 0 0; line-height: 1.1; }
+.offer-card .trip { margin: .1rem 0 .5rem; }
+.countdown { height: .5rem; border-radius: 999px; background: var(--border); overflow: hidden; margin-top: .75rem; }
+.countdown-bar { height: 100%; background: var(--accent); transition: width 1s linear; }

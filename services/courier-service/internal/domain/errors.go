@@ -15,6 +15,11 @@ var (
 	ErrNotYourAssignment   = errors.New("this assignment belongs to another courier")
 	ErrInvalidTransition   = errors.New("this step is not allowed in the current status")
 	ErrAlreadyPickedUp     = errors.New("the courier already has the order: it can no longer be cancelled here")
+	ErrNoOpenOffer         = errors.New("this order is not offered to anyone right now")
+	ErrNotYourOffer        = errors.New("this order is offered to another courier")
+	ErrOfferExpired        = errors.New("the offer has expired")
+	ErrOfferStillOpen      = errors.New("the offer has not expired yet")
+	ErrAlreadyDeclined     = errors.New("the courier already declined this order")
 	// ErrConflict: someone else changed the row since we read it (optimistic locking). Retry or try the next courier.
 	ErrConflict = errors.New("changed by someone else, try again")
 )

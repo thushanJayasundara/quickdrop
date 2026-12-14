@@ -1,11 +1,15 @@
 package com.quickdrop.notification.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.quickdrop.notification.adapter.in.websocket.OfferFanOut;
+import com.quickdrop.notification.adapter.in.websocket.RiderRegistry;
 import com.quickdrop.notification.adapter.in.websocket.SubscriptionRegistry;
 import com.quickdrop.notification.adapter.in.websocket.TrackingWebSocketHandler;
 import com.quickdrop.notification.adapter.in.websocket.UpdateFanOut;
+import com.quickdrop.notification.adapter.out.redis.RedisOfferPublisher;
 import com.quickdrop.notification.adapter.out.redis.RedisUpdatePublisher;
 import com.quickdrop.notification.application.port.in.TrackOrderUseCase;
+import com.quickdrop.notification.application.port.in.WatchOffersUseCase;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -49,18 +53,26 @@ class WebSocketConfig implements WebSocketConfigurer {
         }
 
         @Bean
+        RiderRegistry riderRegistry() {
+            return new RiderRegistry();
+        }
+
+        @Bean
         TrackingWebSocketHandler trackingWebSocketHandler(TrackOrderUseCase tracking, SubscriptionRegistry registry,
+                                                          WatchOffersUseCase offers, RiderRegistry riders,
                                                           ObjectMapper json, MeterRegistry meters) {
-            return new TrackingWebSocketHandler(tracking, registry, json, meters);
+            return new TrackingWebSocketHandler(tracking, registry, offers, riders, json, meters);
         }
 
         @Bean
         RedisMessageListenerContainer updateListener(RedisConnectionFactory redis, SubscriptionRegistry registry,
-                                                     ObjectMapper json, MeterRegistry meters) {
+                                                     RiderRegistry riders, ObjectMapper json, MeterRegistry meters) {
             var container = new RedisMessageListenerContainer();
             container.setConnectionFactory(redis);
             container.addMessageListener(new UpdateFanOut(registry, json, meters),
                     new ChannelTopic(RedisUpdatePublisher.CHANNEL));
+            container.addMessageListener(new OfferFanOut(riders, json, meters),
+                    new ChannelTopic(RedisOfferPublisher.CHANNEL));
             return container;
         }
     }

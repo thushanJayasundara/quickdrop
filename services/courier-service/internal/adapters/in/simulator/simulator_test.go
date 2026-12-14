@@ -43,7 +43,7 @@ func TestABotDeliversAnOrder(t *testing.T) {
 	store := memory.NewStore(domain.Pickup{ID: "11111111-1111-1111-1111-111111111111", Name: "Vantaa-1", Point: home})
 	svc := app.NewService(store, memory.NewPositions(), app.NoLocationStream{}, app.NoObserver{},
 		app.DefaultConfig(), clock, ids.New, log)
-	sim := simulator.New(svc, simulator.Config{Couriers: 1, Homes: []domain.Point{home}, Speedup: 1, Seed: 42}, log)
+	sim := simulator.New(svc, simulator.Config{Couriers: 1, Homes: []domain.Point{home}, Speedup: 1, Seed: 42, AcceptRate: 1}, log)
 	if err := sim.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -51,13 +51,21 @@ func TestABotDeliversAnOrder(t *testing.T) {
 
 	order := ids.New()
 	a, err := svc.Dispatch(ctx, app.DispatchRequest{OrderID: order, OrderType: domain.OrderGrocery, PickupID: "11111111-1111-1111-1111-111111111111"})
-	if err != nil || a.CourierID != bot {
+	if err != nil || a.Status != domain.AssignmentOffered || a.Offer.CourierID != bot {
 		t.Fatalf("dispatch: %+v, %v", a, err)
 	}
 
 	status := func() domain.AssignmentStatus {
 		got, _ := store.AssignmentForOrder(ctx, order)
 		return got.Status
+	}
+	sim.Step(ctx, time.Second) // the bot looks at the offer...
+	if status() != domain.AssignmentOffered {
+		t.Fatalf("a bot thinks for a moment before answering: %v", status())
+	}
+	sim.Step(ctx, time.Second) // ...and accepts
+	if status() != domain.AssignmentAssigned {
+		t.Fatalf("after the second look: %v, want ASSIGNED", status())
 	}
 	steps := 0
 	for status() == domain.AssignmentAssigned && steps < 200 { // 10 s of riding per step
@@ -84,6 +92,29 @@ func TestABotDeliversAnOrder(t *testing.T) {
 	}
 	if c, _ := store.Courier(ctx, bot); !c.IsFree() {
 		t.Fatalf("bot must be free again, is %v", c.Status)
+	}
+}
+
+// A bot that says no hands the order back, and is not asked again in the same round.
+func TestABotCanDeclineAnOffer(t *testing.T) {
+	ctx := context.Background()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	store := memory.NewStore(domain.Pickup{ID: "11111111-1111-1111-1111-111111111111", Name: "Vantaa-1", Point: home})
+	svc := app.NewService(store, memory.NewPositions(), app.NoLocationStream{}, app.NoObserver{},
+		app.DefaultConfig(), time.Now, ids.New, log)
+	sim := simulator.New(svc, simulator.Config{Couriers: 1, Homes: []domain.Point{home}, Speedup: 1, Seed: 1, AcceptRate: -1}, log)
+	if err := sim.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	order := ids.New()
+	if _, err := svc.Dispatch(ctx, app.DispatchRequest{OrderID: order, OrderType: domain.OrderGrocery, PickupID: "11111111-1111-1111-1111-111111111111"}); err != nil {
+		t.Fatal(err)
+	}
+	sim.Step(ctx, time.Second)
+	sim.Step(ctx, time.Second)
+	got, _ := store.AssignmentForOrder(ctx, order)
+	if got.Status != domain.AssignmentWaiting || !got.HasDeclined(simulator.BotID(1)) {
+		t.Fatalf("after declining: %+v", got)
 	}
 }
 

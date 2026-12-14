@@ -12,7 +12,7 @@ var store = domain.Pickup{ID: "s1", Name: "Vantaa-1", Point: domain.Point{Lat: 6
 
 func newAssigned(t *testing.T) *domain.Assignment {
 	t.Helper()
-	a := domain.NewAssignment("a1", "o1", domain.OrderGrocery, store, t0)
+	a := domain.NewAssignment("a1", "o1", domain.OrderGrocery, store, nil, t0)
 	if err := a.AssignTo("c1", 496.4, 155*time.Second, t0.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
@@ -20,7 +20,7 @@ func newAssigned(t *testing.T) *domain.Assignment {
 }
 
 func TestAssignmentHappyPath(t *testing.T) {
-	a := domain.NewAssignment("a1", "o1", domain.OrderGrocery, store, t0)
+	a := domain.NewAssignment("a1", "o1", domain.OrderGrocery, store, nil, t0)
 	if a.Status != domain.AssignmentWaiting || !a.Active() {
 		t.Fatalf("new assignment: %v", a.Status)
 	}
@@ -68,7 +68,7 @@ func TestOnlyTheAssignedCourierMovesTheDelivery(t *testing.T) {
 			t.Errorf("%s by another courier: err = %v", name, err)
 		}
 	}
-	waiting := domain.NewAssignment("a2", "o2", domain.OrderGrocery, store, t0)
+	waiting := domain.NewAssignment("a2", "o2", domain.OrderGrocery, store, nil, t0)
 	if err := waiting.Arrive("", t0); !errors.Is(err, domain.ErrNotYourAssignment) {
 		t.Fatalf("arrive on a waiting order: err = %v", err)
 	}
@@ -89,7 +89,7 @@ func TestStepsInTheWrongOrder(t *testing.T) {
 }
 
 func TestCancel(t *testing.T) {
-	waiting := domain.NewAssignment("a1", "o1", domain.OrderGrocery, store, t0)
+	waiting := domain.NewAssignment("a1", "o1", domain.OrderGrocery, store, nil, t0)
 	if err := waiting.Cancel("customer", t0); err != nil || waiting.Status != domain.AssignmentCancelled {
 		t.Fatalf("cancel waiting: %v", err)
 	}

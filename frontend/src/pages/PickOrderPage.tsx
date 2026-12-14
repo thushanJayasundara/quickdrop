@@ -263,6 +263,7 @@ function CourierStatus({ assignment }: { assignment?: Assignment | null }) {
     return <p>No free courier near the store yet. Dispatch keeps trying; the bag can wait here.</p>;
   }
   switch (assignment.status) {
+    case "OFFERED": return <p>Offered to a courier nearby, waiting for their answer…</p>;
     case "ASSIGNED": {
       const eta = assignment.assignedAt && assignment.etaSeconds
         ? minutesUntil(assignment.assignedAt, assignment.etaSeconds) : undefined;

@@ -3,10 +3,13 @@ package com.quickdrop.notification.config;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.quickdrop.notification.adapter.in.kafka.EventDecoder;
 import com.quickdrop.notification.adapter.in.kafka.EventListeners;
+import com.quickdrop.notification.adapter.out.redis.RedisOfferPublisher;
 import com.quickdrop.notification.adapter.out.redis.RedisTrackingStore;
 import com.quickdrop.notification.adapter.out.redis.RedisUpdatePublisher;
 import com.quickdrop.notification.application.port.in.HandleEventsUseCase;
+import com.quickdrop.notification.application.port.in.HandleOfferEventsUseCase;
 import com.quickdrop.notification.application.service.NotificationService;
+import com.quickdrop.notification.application.service.OfferService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -35,7 +38,17 @@ public class UseCaseConfig {
     }
 
     @Bean
-    EventListeners eventListeners(HandleEventsUseCase events, ObjectMapper json) {
-        return new EventListeners(events, new EventDecoder(json));
+    RedisOfferPublisher offerPublisher(StringRedisTemplate redis, ObjectMapper json) {
+        return new RedisOfferPublisher(redis, json);
+    }
+
+    @Bean
+    OfferService offerService(RedisOfferPublisher publisher) {
+        return new OfferService(publisher);
+    }
+
+    @Bean
+    EventListeners eventListeners(HandleEventsUseCase events, HandleOfferEventsUseCase offers, ObjectMapper json) {
+        return new EventListeners(events, offers, new EventDecoder(json));
     }
 }

@@ -1,7 +1,8 @@
 //go:build integration
 
 // End-to-end through a real Kafka (Testcontainers):
-// fulfillment's OrderPacked in → courier assigned → CourierAssigned out through the outbox relay.
+// fulfillment's OrderPacked in → order offered (CourierOffered) → courier accepts → CourierAssigned out,
+// both through the outbox relay.
 package integration
 
 import (
@@ -169,18 +170,10 @@ func TestOrderPackedInCourierAssignedOut(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// CourierAssigned arrives on courier.dispatch, keyed by the order id
-	m := readOne(t, dispatchTopic, func(m kafkago.Message) bool { return string(m.Key) == order })
-	var env struct {
-		EventType string `json:"eventType"`
-		Payload   struct {
-			CourierID  string `json:"courierId"`
-			ETASeconds int    `json:"etaSeconds"`
-		} `json:"payload"`
-	}
-	_ = json.Unmarshal(m.Value, &env)
-	if env.EventType != app.EventCourierAssigned || env.Payload.CourierID != courier || env.Payload.ETASeconds == 0 {
-		t.Fatalf("dispatch event = %s", m.Value)
+	// CourierOffered arrives on courier.dispatch, keyed by the order id, with the pay and the trip
+	offered := readEvent(t, order, app.EventCourierOffered)
+	if offered.Payload.OfferedTo != courier || offered.Payload.PayCents < 300 || offered.Payload.TripMeters == 0 {
+		t.Fatalf("offer event = %+v", offered)
 	}
 
 	// the broken message is parked with its reason
@@ -189,11 +182,51 @@ func TestOrderPackedInCourierAssignedOut(t *testing.T) {
 		t.Fatalf("dlq value = %s", dead.Value)
 	}
 
-	// the duplicate did not create a second assignment or event
+	// the duplicate did not create a second assignment or offer
 	time.Sleep(time.Second)
 	if n := len(store.Events()); n != 1 {
-		t.Fatalf("outbox has %d events, want 1", n)
+		t.Fatalf("outbox has %d events, want 1 (one offer)", n)
 	}
+
+	// the courier accepts: CourierAssigned follows, exactly as in auto mode
+	v, err := svc.CurrentOffer(ctx, courier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AcceptOffer(ctx, courier, v.Assignment.ID); err != nil {
+		t.Fatal(err)
+	}
+	assigned := readEvent(t, order, app.EventCourierAssigned)
+	if assigned.Payload.CourierID != courier || assigned.Payload.ETASeconds == 0 ||
+		assigned.Payload.PayCents != offered.Payload.PayCents {
+		t.Fatalf("assigned event = %+v", assigned)
+	}
+}
+
+type dispatchEnvelope struct {
+	EventType string `json:"eventType"`
+	Payload   struct {
+		CourierID  string `json:"courierId"`
+		ETASeconds int    `json:"etaSeconds"`
+		OfferedTo  string `json:"offeredTo"`
+		PayCents   int64  `json:"payCents"`
+		TripMeters int    `json:"tripMeters"`
+	} `json:"payload"`
+}
+
+// readEvent waits for the dispatch event of this type for this order.
+func readEvent(t *testing.T, order, eventType string) dispatchEnvelope {
+	t.Helper()
+	var env dispatchEnvelope
+	readOne(t, dispatchTopic, func(m kafkago.Message) bool {
+		if string(m.Key) != order {
+			return false
+		}
+		env = dispatchEnvelope{}
+		_ = json.Unmarshal(m.Value, &env)
+		return env.EventType == eventType
+	})
+	return env
 }
 
 func TestLiveLocationsAreStreamed(t *testing.T) {

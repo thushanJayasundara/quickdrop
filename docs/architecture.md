@@ -19,7 +19,7 @@ This document holds the full design. Short reasons for each big choice are in [a
 | Marts | **inventory-service** | Go | Stock per store, reservations, expiry lots, shelf locations, stock ledger |
 | Marts | **fulfillment-service** | Go | Grocery orders, pick tasks in walking order, packing, hand-over |
 | Marts | **replenishment-service** | Kotlin · Ktor | Sales history, demand forecasts, reorder points, purchase orders |
-| Logistics | **courier-service** | Go | Courier live location, nearest-courier dispatch for **both** order types |
+| Logistics | **courier-service** | Go | Courier live location, order offers to the nearest courier (pay, km, accept/decline) for **both** order types |
 
 Identity is handled by **Keycloak** (users, passwords, roles, tokens). `user-service` stores everything else about a user and is linked by the Keycloak user ID (the JWT `sub` claim).
 
@@ -106,7 +106,7 @@ Diagrams: [communication.md](communication.md) (platform map and one grocery ord
 | `replenishment.purchase-orders` | purchaseOrderId | PurchaseOrderCreated, PurchaseOrderReceived |
 | `catalog.prices` | storeId:productId | PriceChanged |
 | `restaurant.orders` | orderId | OrderPlaced, OrderAccepted, OrderPickedUp, OrderDelivered, OrderCancelled |
-| `courier.dispatch` | orderId | CourierAssigned, CourierArrived, DeliveryCompleted, DispatchCancelled |
+| `courier.dispatch` | orderId | CourierOffered, OfferDeclined, CourierAssigned, CourierArrived, DeliveryCompleted, DispatchCancelled |
 | `courier.locations` | courierId | CourierLocationUpdated |
 | `user.profiles` | userId | UserRegistered |
 
@@ -140,14 +140,14 @@ Reliability rules:
 4. Order and pick task saved in walking order; `OrderPlaced` published.
 5. Picker picks on the picker screen; a short pick adjusts the order.
 6. Packed → inventory `CommitReservation` → `StockCommitted`; `OrderPacked` published.
-7. courier-service assigns the nearest free courier (`CourierAssigned`).
+7. courier-service offers the order to the nearest free courier (`CourierOffered`, pushed to their app); they accept → `CourierAssigned` (decline or 30 s → the next courier, [ADR 0009](adr/0009-offer-based-dispatch.md)).
 8. Hand-over → `OrderHandedOver`; the UI updates live.
 
 ### Restaurant order
 
 1. Customer orders: order-service `POST /api/restaurant-orders` → venue `GetMenuQuote` (gRPC, prices and availability now) → `OrderPlaced`.
 2. Restaurant accepts → `OrderAccepted`.
-3. courier-service assigns the nearest free courier → `CourierAssigned`.
+3. courier-service offers it to the nearest free courier (pay includes the ride to the customer); accepted → `CourierAssigned`.
 4. Pickup and delivery → `OrderPickedUp`, `OrderDelivered`.
 
 Restaurant order states: `PLACED → ACCEPTED → READY → PICKED_UP → DELIVERED`, with `CANCELLED` (customer while placed, kitchen until pickup). The courier (assigned, at the door) is tracked beside the status, from `courier.dispatch`; the bag is handed over only when READY and the courier is at the door.

@@ -1,7 +1,7 @@
 # notification-service (Java)
 
-Live order tracking for the customer, the courier and the store. It listens to what other services
-announce on Kafka and pushes one up-to-date picture of the order over WebSocket.
+Live order tracking for the customer, the courier and the store, and live **order offers** for
+couriers. It listens to what other services announce on Kafka and pushes it over WebSocket.
 
 ```
 fulfillment.orders ─┐
@@ -26,6 +26,22 @@ One **stage**, combined from fulfillment's order status and courier-service's de
 
 Every message is the **full picture**, not a diff: a client that missed one is right again with the next.
 
+## What a courier sees: offers
+
+courier-service offers each order to one courier at a time ([ADR 0009](../../docs/adr/0009-offer-based-dispatch.md)).
+This service pushes the offer to that courier's app the moment it is made, and closes it when it ends:
+
+| courier.dispatch event | Pushed to | Message |
+|---|---|---|
+| `CourierOffered` | `offeredTo` | `OPEN`: pay (cents), km to pickup / customer / total, `expiresAt` |
+| `OfferDeclined` | `offeredTo` | `CLOSED`: DECLINED, EXPIRED or OFFLINE |
+| `CourierAssigned` | `courierId` | `CLOSED`: ACCEPTED (a second device of the same courier closes its card too) |
+| `DispatchCancelled` | `offeredTo` | `CLOSED`: CANCELLED (the order was cancelled while on offer) |
+
+Nothing is stored for offers: an app that (re)connects asks courier-service `GET /api/couriers/me/offer`,
+and polls it every few seconds as a safety net. Only couriers may watch offers, and only their own
+(the id comes from the token).
+
 ## Rules (unit tested, `domain` + `application`, no Spring)
 
 - **Only forward.** Events of two topics arrive in any order, and Kafka may repeat one. A status only replaces
@@ -47,6 +63,7 @@ Every message is the **full picture**, not a diff: a client that missed one is r
 | Redis `notify:order:{id}` | the picture as JSON, expires after 24 h | a live view, not a record |
 | Redis `notify:courier:{id}` | which order a courier is delivering | a position event finds its order in one lookup |
 | Redis channel `notify:updates` | every change, to every instance | the instance that handled the event is rarely the one holding the customer's WebSocket |
+| Redis channel `notify:offers` | every offer opened or closed, to every instance | the same, for the courier's WebSocket |
 
 - **Version check inside Redis:** one Lua script reads the stored version, compares and writes, atomically.
 - **Unlink only your own link:** a late "delivered" for an old job never removes the courier's link to a newer job.
@@ -58,6 +75,7 @@ Every message is the **full picture**, not a diff: a client that missed one is r
 client → {"type":"subscribe","orderId":"…"}    server → {"type":"snapshot","order":{…}}, then {"type":"update","order":{…}} …
 client → {"type":"unsubscribe","orderId":"…"}
 client → {"type":"ping"}                        server → {"type":"pong"}
+client → {"type":"watch-offers"}                server → {"type":"watching-offers"}, then {"type":"offer","offer":{"state":"OPEN|CLOSED",…}} …
 errors   {"type":"error","orderId":"…","code":"NOT_FOUND | FORBIDDEN | BAD_REQUEST | TOO_MANY","message":"…"}
 ```
 
@@ -73,7 +91,7 @@ errors   {"type":"error","orderId":"…","code":"NOT_FOUND | FORBIDDEN | BAD_REQ
 - `NOT_FOUND` right after checkout is normal: the first event is still on its way. Retry in a second.
 
 Metrics: `notification_ws_sessions`, `notification_ws_watched_orders`, `notification_ws_subscribe_total{result}`,
-`notification_ws_updates_delivered_total`, plus Spring Kafka's listener timers (`spring_kafka_listener_*`).
+`notification_ws_updates_delivered_total`, `notification_ws_watching_couriers`, `notification_ws_offers_delivered_total`, plus Spring Kafka's listener timers (`spring_kafka_listener_*`).
 
 ## Build plan
 
@@ -83,6 +101,7 @@ Metrics: `notification_ws_sessions`, `notification_ws_watched_orders`, `notifica
 | N2 | Redis store (version check) + pub/sub, Kafka consumers for 3 topics with DLQ, integration tests | done |
 | N3 | WebSocket endpoint: JWT at the handshake, subscribe per order, snapshot + live updates, metrics | done |
 | N4 | Dockerfile, compose, CI, Prometheus/Grafana, gateway WebSocket route, live panel on the demo page | done |
+| N5 | Courier offers: `watch-offers`, push on `CourierOffered` / close on decline, expiry, accept, cancel | done |
 
 ## Run
 
