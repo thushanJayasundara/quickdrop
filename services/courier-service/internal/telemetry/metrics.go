@@ -24,7 +24,7 @@ var (
 	// Dispatches: assigned vs waiting is the core business signal (are there enough couriers?).
 	Dispatches = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "courier_dispatch_total",
-		Help: "Dispatch attempts by outcome: assigned (got a courier) or waiting (nobody free nearby).",
+		Help: "Dispatch attempts by outcome: assigned (got a courier), offered (a courier is deciding) or waiting (nobody free nearby).",
 	}, []string{"outcome"})
 
 	// PickupDistance: how far the assigned courier was from the store. Growing = too few couriers nearby.
@@ -39,6 +39,13 @@ var (
 		Name: "courier_claims_lost_total",
 		Help: "Claims that did not win: conflict (another order was faster) or stale_hint (map out of date).",
 	}, []string{"reason"})
+
+	// OfferAnswers: how couriers answer offers. Many "expired" = couriers do not see them (push broken?);
+	// many "declined" = the pay or the distance does not appeal.
+	OfferAnswers = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "courier_offer_answers_total",
+		Help: "Offers closed, by answer: accepted, declined, expired, offline or cancelled.",
+	}, []string{"answer"})
 
 	OrderEvents = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "courier_order_events_total",
@@ -91,6 +98,11 @@ func (Observer) Dispatched(outcome string, distanceMeters float64) {
 
 func (Observer) ClaimLost(reason string)   { ClaimsLost.WithLabelValues(reason).Inc() }
 func (Observer) OrderEvent(outcome string) { OrderEvents.WithLabelValues(outcome).Inc() }
+func (Observer) OfferAnswered(answer string) {
+	if answer != "" {
+		OfferAnswers.WithLabelValues(answer).Inc()
+	}
+}
 
 // SetStats updates the gauges.
 func SetStats(st app.Stats) {

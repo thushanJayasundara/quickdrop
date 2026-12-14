@@ -32,20 +32,28 @@ type fixture struct {
 	store     *memory.Store
 	positions *memory.Positions
 	svc       *app.Service
+	cfg       app.Config
 	now       time.Time
 	mu        sync.Mutex
 	seq       int
 }
 
+// newFixture runs the service in auto mode (assign at once). Offer mode: newOfferFixture.
 func newFixture(t *testing.T) *fixture {
+	cfg := app.DefaultConfig()
+	cfg.Mode = app.ModeAuto
+	return newFixtureWith(t, cfg)
+}
+
+func newFixtureWith(t *testing.T, cfg app.Config) *fixture {
 	f := &fixture{t: t, ctx: context.Background(), store: memory.NewStore(vantaa1),
-		positions: memory.NewPositions(), now: time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)}
+		positions: memory.NewPositions(), now: time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC), cfg: cfg}
 	f.svc = f.service(f.store)
 	return f
 }
 
 func (f *fixture) service(store app.Store) *app.Service {
-	return app.NewService(store, f.positions, app.NoLocationStream{}, app.NoObserver{}, app.DefaultConfig(),
+	return app.NewService(store, f.positions, app.NoLocationStream{}, app.NoObserver{}, f.cfg,
 		f.clock, f.id, slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 

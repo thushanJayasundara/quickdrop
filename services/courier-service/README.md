@@ -1,9 +1,31 @@
 # courier-service (Go)
 
-Finds the nearest free courier for an order and follows the delivery until the customer has it.
-Used by both order types: grocery (fulfillment `OrderPacked`) and restaurant (later, `OrderAccepted`).
+Offers each order to the nearest free courier (with the pay and the distance), and follows the
+delivery until the customer has it. Used by both order types: grocery (fulfillment `OrderPacked`)
+and restaurant (order-service `OrderAccepted`).
 
-## How dispatch works
+## How dispatch works: offers ([ADR 0009](../../docs/adr/0009-offer-based-dispatch.md))
+
+```
+OrderPacked / OrderAccepted ──► Redis GEO: free couriers within 5 km, nearest first
+   ──► Postgres: offer to the nearest who has not said no (OFFERED, one open offer per courier)
+   ──► outbox: CourierOffered ──► courier.dispatch ──► notification-service ──► WebSocket ──► the courier's app
+
+courier taps Accept  ──► courier AVAILABLE → BUSY, order ASSIGNED (version check) ──► CourierAssigned
+Decline / 30 s silence / goes offline ──► OfferDeclined ──► offered to the next courier at once
+everyone nearby said no ──► the retry job (5 s) starts a new round
+```
+
+- **What the courier sees before saying yes:** pay, total km, km to the pickup, km to the customer
+  (restaurant orders; grocery orders carry no address yet), pickup name, seconds left.
+- **Pay** = `PAY_BASE_CENTS` (300) + `PAY_PER_KM_CENTS` (80) × km of the whole trip, integer cents,
+  rounded to the nearest cent. Km are road estimates: straight line × 1.3. The pay offered is kept
+  on the delivery (`pay_cents`), so it can be paid exactly as offered.
+- **One offer at a time per courier** (unique partial index), only the courier it is offered to can
+  answer (403 otherwise), and only before the deadline (410 after).
+- `DISPATCH_MODE=AUTO` switches back to assigning the nearest courier at once (below).
+
+### Auto mode (`DISPATCH_MODE=AUTO`)
 
 ```
 OrderPacked ──► Redis GEO: free couriers within 5 km, nearest first
@@ -23,19 +45,25 @@ OrderPacked ──► Redis GEO: free couriers within 5 km, nearest first
 ## Delivery states
 
 ```
-WAITING ──► ASSIGNED ──► AT_PICKUP ──► PICKED_UP ──► DELIVERED
-   └───────────┴────────────┴──► CANCELLED (only before pickup)
+WAITING ──► OFFERED ──► ASSIGNED ──► AT_PICKUP ──► PICKED_UP ──► DELIVERED
+   ▲           │
+   └─ no / 30 s┘          (auto mode: WAITING ──► ASSIGNED)
+WAITING, OFFERED, ASSIGNED, AT_PICKUP ──► CANCELLED (only before pickup)
 ```
 
 | Event (topic `courier.dispatch`, key = order id) | When |
 |---|---|
-| `CourierAssigned` | a courier was claimed (courier id, distance, ETA) |
+| `CourierOffered` | the order is offered to `offeredTo`: `payCents`, `toPickupMeters`, `toDropoffMeters`, `tripMeters`, `offerExpiresAt` |
+| `OfferDeclined` | `offeredTo` said no: `declineReason` DECLINED, EXPIRED or OFFLINE |
+| `CourierAssigned` | a courier accepted (auto mode: was claimed): courier id, distance, ETA, pay |
 | `CourierArrived` | the courier tapped "I'm at the store" |
 | `DeliveryCompleted` | the customer has the order; the courier is free again |
-| `DispatchCancelled` | the order was cancelled before pickup; the courier is free again |
+| `DispatchCancelled` | the order was cancelled before pickup; the courier is free again (`offeredTo` set if it was on offer) |
 
-Rules (unit tested): one delivery per courier at a time; only the assigned courier can move the delivery;
-no going offline with a bag; no cancel after pickup (that needs a human).
+Rules (unit tested): one delivery per courier at a time; one open offer per courier; only the offered
+courier can answer, before the deadline; a courier who said no is not asked again in the same round;
+only the assigned courier can move the delivery; no going offline with a bag; no cancel after pickup
+(that needs a human).
 
 ## Build plan
 
@@ -46,6 +74,7 @@ no going offline with a bag; no cancel after pickup (that needs a human).
 | K3 | Kafka: consume `fulfillment.orders` (idempotent, DLQ), outbox relay to `courier.dispatch`, live `courier.locations` | done |
 | K4 | REST API with Keycloak JWT (COURIER role), retry job, location simulator, metrics | done |
 | K5 | Dockerfile, compose, CI, Prometheus/Grafana, gateway route, requests.http | done |
+| K6 | Offers: pay + km, one courier at a time, accept/decline/expiry, push via notification-service, rider screen | done |
 
 ## REST API (port 8090)
 
@@ -55,6 +84,8 @@ no going offline with a bag; no cancel after pickup (that needs a human).
 | `POST /api/couriers/me/offline` | COURIER | end a shift (409 during a delivery) |
 | `PUT /api/couriers/me/location` `{"lat":..,"lng":..}` | COURIER | every few seconds; 204 |
 | `GET /api/couriers/me`, `GET /api/couriers/me/assignment` | COURIER | status, position, active delivery |
+| `GET /api/couriers/me/offer` | COURIER | the order offered to me (pay, km, `secondsLeft`), or 204 |
+| `POST /api/couriers/me/offers/{id}/accept` / `decline` | COURIER | answer an offer (403 not yours, 410 too late or gone) |
 | `POST /api/couriers/me/assignments/{id}/arrived` / `delivered` | COURIER | move the delivery (only your own: 403 otherwise) |
 | `GET /api/couriers/orders/{orderId}/assignment` | PICKER, ADMIN | who is coming for this bag, ETA |
 | `GET /api/couriers/nearby?lat=&lng=&radius=` | PICKER, ADMIN | free couriers, nearest first |
@@ -69,13 +100,15 @@ no going offline with a bag; no cancel after pickup (that needs a human).
 `SIMULATOR_COURIERS=9` starts nine fake couriers (ids `c0ffee00-0000-4000-8000-00000000000N`), shared out round robin over
 the areas in `SIMULATOR_HOMES` (`lat,lng;lat,lng;…`, default: the three demo dark stores in Tikkurila, Kallio and Tapiola),
 so every store and the restaurants near it have couriers within the 5 km search radius.
-They use the same use cases as the courier app: cruise while free, ride to the store when assigned, tap
+They use the same use cases as the courier app: cruise while free, answer an offer after a moment
+(accept 80 %, decline 20 %, so the demo also shows offers moving on), ride to the store when assigned, tap
 "arrived", **wait at the door until fulfillment hands over the bag** (with their courier id), ride to an invented
 customer address and deliver. `SIMULATOR_SPEEDUP=5` makes them five times faster than real life.
 
 ## Metrics (`GET /metrics`)
 
-`courier_dispatch_total{outcome}` (assigned / waiting), `courier_dispatch_pickup_distance_meters`,
+`courier_dispatch_total{outcome}` (offered / assigned / waiting), `courier_offer_answers_total{answer}`
+(accepted / declined / expired / offline / cancelled), `courier_dispatch_pickup_distance_meters`,
 `courier_claims_lost_total{reason}` (conflict / stale_hint), `courier_couriers{status}`, `courier_waiting_orders`,
 `courier_oldest_wait_seconds`, `courier_order_events_total{outcome}`, `courier_dead_letters_total`,
 `courier_dispatch_events_published_total{event}`, `courier_http_request_duration_seconds{route,code}`.
@@ -98,6 +131,16 @@ customer address and deliver. `SIMULATOR_SPEEDUP=5` makes them five times faster
 - **Why positions skip the outbox:** thousands per minute, each replaced a few seconds later. A database row per
   position would cost a lot and protect nothing.
 
+## Settings (environment)
+
+| Variable | Default | What |
+|---|---|---|
+| `DISPATCH_MODE` | `OFFER` | `OFFER`: couriers accept or decline; `AUTO`: assign the nearest at once |
+| `OFFER_TTL` | `30s` | time to answer an offer (at least 5 s) |
+| `OFFER_EXPIRY_INTERVAL` | `1s` | how often unanswered offers are moved on |
+| `PAY_BASE_CENTS` / `PAY_PER_KM_CENTS` | `300` / `80` | courier pay: €3.00 + €0.80 per km |
+| `SEARCH_RADIUS_METERS`, `RETRY_INTERVAL`, `MAX_POSITION_AGE` | `5000`, `5s`, `2m` | who is asked, how often waiting orders retry |
+
 ## Storage
 
 | Where | What | Why |
@@ -106,7 +149,8 @@ customer address and deliver. `SIMULATOR_SPEEDUP=5` makes them five times faster
 | Redis `courier:geo:all` / `courier:geo:free` / `courier:seen` | live positions, the free set, last update time | fast nearest search (`GEOSEARCH`), cheap frequent writes |
 
 Safety nets in the schema: `order_id` is unique (one assignment per order); a unique partial index allows only
-one active delivery per courier; a CHECK keeps `status = BUSY` and `assignment_id` in step.
+one active delivery per courier; another allows only one open offer per courier; a CHECK keeps
+`status = BUSY` and `assignment_id` in step.
 
 ## Run
 
@@ -130,3 +174,4 @@ go test -tags=integration ./...                 # + Postgres and Redis in Docker
 
 `TestParallelDispatchNeverGivesACourierTwoOrders`: 50 orders packed at the same moment, 10 free couriers,
 real Postgres row locks. Exactly 10 orders get a courier, nobody gets two, 40 wait.
+`TestParallelOffersNeverGiveACourierTwoOffers`: the same in offer mode: exactly 10 offers, one per courier.

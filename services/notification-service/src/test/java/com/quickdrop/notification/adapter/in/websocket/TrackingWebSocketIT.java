@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.quickdrop.notification.application.port.in.DispatchEvent;
 import com.quickdrop.notification.application.port.in.HandleEventsUseCase;
+import com.quickdrop.notification.application.port.in.HandleOfferEventsUseCase;
+import com.quickdrop.notification.application.port.in.OfferEvent;
 import com.quickdrop.notification.application.port.in.OrderEvent;
 import com.quickdrop.notification.domain.DeliveryStatus;
 import com.quickdrop.notification.domain.OrderStatus;
@@ -62,6 +64,8 @@ class TrackingWebSocketIT {
     int port;
     @Autowired
     HandleEventsUseCase events;
+    @Autowired
+    HandleOfferEventsUseCase offers;
     @Autowired
     ObjectMapper json;
 
@@ -166,6 +170,40 @@ class TrackingWebSocketIT {
         assertThat(next(c).path("code").asText()).isEqualTo("NOT_FOUND");
         c.send("{\"type\":\"ping\"}");
         assertThat(next(c).path("type").asText()).isEqualTo("pong");
+    }
+
+    @Test
+    void aCourierHearsOnlyTheirOwnOffers() throws Exception {
+        String aino = "c0ffee00-0000-4000-8000-000000000001";
+        String bea = "c0ffee00-0000-4000-8000-000000000002";
+        Client ainoApp = connect(TestJwts.token(aino, "COURIER"), null);
+        Client beaApp = connect(TestJwts.token(bea, "COURIER"), null);
+        ainoApp.send("{\"type\":\"watch-offers\"}");
+        beaApp.send("{\"type\":\"watch-offers\"}");
+        assertThat(next(ainoApp).path("type").asText()).isEqualTo("watching-offers");
+        assertThat(next(beaApp).path("type").asText()).isEqualTo("watching-offers");
+
+        UUID assignment = UUID.randomUUID();
+        offers.onOfferEvent(new OfferEvent("CourierOffered", assignment, order, "GROCERY", aino, null, null,
+                352, 646, 0, 646, Instant.now().plusSeconds(30), Instant.now()));
+        JsonNode offer = next(ainoApp);
+        assertThat(offer.path("type").asText()).isEqualTo("offer");
+        assertThat(offer.path("offer").path("state").asText()).isEqualTo("OPEN");
+        assertThat(offer.path("offer").path("payCents").asLong()).isEqualTo(352);
+        assertThat(beaApp.inbox().poll(1, TimeUnit.SECONDS)).as("bea must not see aino's offer").isNull();
+
+        offers.onOfferEvent(new OfferEvent("OfferDeclined", assignment, order, "GROCERY", aino, null, "EXPIRED",
+                0, 0, 0, 0, null, Instant.now()));
+        JsonNode closed = next(ainoApp);
+        assertThat(closed.path("offer").path("state").asText()).isEqualTo("CLOSED");
+        assertThat(closed.path("offer").path("reason").asText()).isEqualTo("EXPIRED");
+    }
+
+    @Test
+    void aCustomerCannotWatchOffers() throws Exception {
+        Client c = connect(TestJwts.token(customer.toString(), "CUSTOMER"), null);
+        c.send("{\"type\":\"watch-offers\"}");
+        assertThat(next(c).path("code").asText()).isEqualTo("FORBIDDEN");
     }
 
     @Test

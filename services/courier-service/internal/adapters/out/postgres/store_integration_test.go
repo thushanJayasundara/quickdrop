@@ -97,7 +97,7 @@ func insertWaiting(t *testing.T, ctx context.Context, created time.Time) *domain
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := domain.NewAssignment(ids.New(), ids.New(), domain.OrderGrocery, pickup, created)
+	a := domain.NewAssignment(ids.New(), ids.New(), domain.OrderGrocery, pickup, nil, created)
 	if err := store.Transact(ctx, func(ctx context.Context, tx app.Tx) error { return tx.InsertAssignment(ctx, a) }); err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestOneAssignmentPerOrder(t *testing.T) {
 	ctx := context.Background()
 	a := insertWaiting(t, ctx, t0)
 
-	dup := domain.NewAssignment(ids.New(), a.OrderID, domain.OrderGrocery, domain.Pickup{ID: vantaa1}, t0)
+	dup := domain.NewAssignment(ids.New(), a.OrderID, domain.OrderGrocery, domain.Pickup{ID: vantaa1}, nil, t0)
 	err := store.Transact(ctx, func(ctx context.Context, tx app.Tx) error { return tx.InsertAssignment(ctx, dup) })
 	if !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("second assignment for the same order: err = %v, want ErrConflict", err)
@@ -296,7 +296,15 @@ func TestOutboxPublishesInInsertOrderAndOnlyOnce(t *testing.T) {
 
 // ---------------------------------------------------------------------------- the use cases on Postgres
 
+// newServiceWith runs in auto mode (assign at once); newOfferService in offer mode.
 func newServiceWith(positions app.Positions) *app.Service {
+	cfg := app.DefaultConfig()
+	cfg.Mode = app.ModeAuto
+	return app.NewService(store, positions, app.NoLocationStream{}, app.NoObserver{},
+		cfg, time.Now, ids.New, slog.New(slog.NewTextHandler(io.Discard, nil)))
+}
+
+func newOfferService(positions app.Positions) *app.Service {
 	return app.NewService(store, positions, app.NoLocationStream{}, app.NoObserver{},
 		app.DefaultConfig(), time.Now, ids.New, slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
@@ -424,5 +432,157 @@ func TestOnlineCouriersLeavesOfflineOut(t *testing.T) {
 	}
 	if !ids[free.ID] || ids[off.ID] {
 		t.Fatalf("online = %v; want the free courier and not the offline one", ids)
+	}
+}
+
+// ---------------------------------------------------------------------------- offers
+
+func offer(t *testing.T, ctx context.Context, a *domain.Assignment, courierID string, at time.Time) error {
+	t.Helper()
+	return store.Transact(ctx, func(ctx context.Context, tx app.Tx) error {
+		if err := a.OfferTo(courierID, 500, domain.Trip{ToPickupMeters: 650, ToDropoffMeters: 2600}, 552, 30*time.Second, at); err != nil {
+			return err
+		}
+		return tx.UpdateAssignment(ctx, a)
+	})
+}
+
+func TestOfferFieldsRoundTrip(t *testing.T) {
+	reset(t)
+	ctx := context.Background()
+	c := insertCourier(t, ctx, domain.CourierAvailable)
+	pickup, _ := store.Pickup(ctx, vantaa1)
+	door := domain.Point{Lat: 60.31, Lng: 25.04}
+	a := domain.NewAssignment(ids.New(), ids.New(), domain.OrderRestaurant, pickup, &door, t0)
+	if err := store.Transact(ctx, func(ctx context.Context, tx app.Tx) error { return tx.InsertAssignment(ctx, a) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := offer(t, ctx, a, c.ID, t0); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := store.OfferForCourier(ctx, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != a.ID || got.Status != domain.AssignmentOffered || got.Offer.CourierID != c.ID ||
+		!got.Offer.ExpiresAt.Equal(t0.Add(30*time.Second)) || got.PayCents != 552 ||
+		got.Trip != (domain.Trip{ToPickupMeters: 650, ToDropoffMeters: 2600}) || got.Offers != 1 ||
+		got.Dropoff == nil || *got.Dropoff != door {
+		t.Fatalf("read back: %+v", got)
+	}
+
+	// decline: back to waiting, the courier remembered, no open offer
+	if err := store.Transact(ctx, func(ctx context.Context, tx app.Tx) error {
+		if err := got.DeclineOffer(c.ID, t0.Add(time.Second)); err != nil {
+			return err
+		}
+		return tx.UpdateAssignment(ctx, got)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.OfferForCourier(ctx, c.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("offer after decline: %v", err)
+	}
+	back, _ := store.Assignment(ctx, a.ID)
+	if back.Status != domain.AssignmentWaiting || !back.HasDeclined(c.ID) || back.PayCents != 0 {
+		t.Fatalf("after decline: %+v", back)
+	}
+}
+
+// The database itself refuses a second open offer for one courier (unique partial index).
+func TestDatabaseRefusesTwoOpenOffersForOneCourier(t *testing.T) {
+	reset(t)
+	ctx := context.Background()
+	c := insertCourier(t, ctx, domain.CourierAvailable)
+	if err := offer(t, ctx, insertWaiting(t, ctx, t0), c.ID, t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := offer(t, ctx, insertWaiting(t, ctx, t0), c.ID, t0); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("second open offer: err = %v, want ErrConflict", err)
+	}
+}
+
+func TestExpiredOffersAreThoseAtOrPastTheDeadline(t *testing.T) {
+	reset(t)
+	ctx := context.Background()
+	early, late := insertWaiting(t, ctx, t0), insertWaiting(t, ctx, t0)
+	if err := offer(t, ctx, late, insertCourier(t, ctx, domain.CourierAvailable).ID, t0.Add(10*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := offer(t, ctx, early, insertCourier(t, ctx, domain.CourierAvailable).ID, t0); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.ExpiredOffers(ctx, t0.Add(30*time.Second), 10)
+	if err != nil || len(got) != 1 || got[0].ID != early.ID {
+		t.Fatalf("expired at +30s: %v %v", got, err)
+	}
+	got, _ = store.ExpiredOffers(ctx, t0.Add(time.Minute), 10)
+	if len(got) != 2 || got[0].ID != early.ID {
+		t.Fatalf("expired at +60s, oldest deadline first: %v", got)
+	}
+}
+
+// Offer mode under load: 50 orders at the same moment, 10 free couriers. Each courier gets
+// exactly one offer, the other 40 orders wait; the accepts then never double-book anyone.
+func TestParallelOffersNeverGiveACourierTwoOffers(t *testing.T) {
+	reset(t)
+	ctx := context.Background()
+	positions := memory.NewPositions()
+	svc := newOfferService(positions)
+
+	const couriers, orders = 10, 50
+	var courierIDs []string
+	for i := range couriers {
+		id := ids.New()
+		courierIDs = append(courierIDs, id)
+		if _, err := svc.GoOnline(ctx, id, fmt.Sprintf("Courier %d", i), domain.VehicleBike); err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.UpdateLocation(ctx, id, domain.Point{Lat: 60.2925 + float64(i)*0.0005, Lng: 25.0450}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	errs := make(chan error, orders)
+	for range orders {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, err := svc.Dispatch(ctx, app.DispatchRequest{OrderID: ids.New(), OrderType: domain.OrderGrocery, PickupID: vantaa1})
+			errs <- err
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("dispatch failed: %v", err)
+		}
+	}
+	var offered, waiting, distinct int
+	_ = pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE status = 'OFFERED'),
+	                               count(*) FILTER (WHERE status = 'WAITING'),
+	                               count(DISTINCT offered_to) FILTER (WHERE status = 'OFFERED')
+	                          FROM assignments`).Scan(&offered, &waiting, &distinct)
+	if offered != couriers || distinct != couriers || waiting != orders-couriers {
+		t.Fatalf("offered=%d distinct=%d waiting=%d, want %d %d %d", offered, distinct, waiting, couriers, couriers, orders-couriers)
+	}
+	for _, c := range courierIDs {
+		v, err := svc.CurrentOffer(ctx, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.AcceptOffer(ctx, c, v.Assignment.ID); err != nil {
+			t.Fatalf("accept: %v", err)
+		}
+	}
+	var busy int
+	_ = pool.QueryRow(ctx, `SELECT count(*) FROM couriers WHERE status = 'BUSY'`).Scan(&busy)
+	if busy != couriers {
+		t.Fatalf("busy = %d, want %d", busy, couriers)
 	}
 }

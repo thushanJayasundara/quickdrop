@@ -12,3 +12,4 @@ Short notes on the big choices: what we chose, and why.
 | [0006](0006-polyglot-go-kotlin-java.md) | Go, Kotlin and Java, each where it fits |
 | [0007](0007-monorepo.md) | One monorepo with independent services |
 | [0008](0008-replenishment-postgres-only.md) | replenishment keeps sales history in Postgres: one transaction per event |
+| [0009](0009-offer-based-dispatch.md) | Orders are offered to couriers one at a time (pay, km, 30 s to answer) |

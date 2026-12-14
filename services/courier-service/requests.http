@@ -108,14 +108,29 @@ Authorization: Bearer {{pickerToken}}
 
 > {% client.test("packed", () => { client.assert(response.status === 200, "expected 200, got " + response.status); client.assert(response.body.status === "PACKED"); }); %}
 
-### 6. Who is coming for the bag? (OrderPacked -> Kafka -> courier-service: about a second after packing)
+### 6. The nearest courier (ours) gets an OFFER: pay, km, 30 s to answer (OrderPacked -> Kafka -> courier-service)
 < {% // Kafka is asynchronous: give the event ~2 s to travel (Run All sends requests milliseconds apart)
     const until = Date.now() + 2000; while (Date.now() < until) {} %}
+GET http://localhost:8090/api/couriers/me/offer
+Authorization: Bearer {{courierToken}}
+
+> {% client.global.set("assignmentId", response.body.assignmentId);
+    client.test("the order is offered to us", () => { client.assert(response.status === 200, "expected 200 (204 = no offer yet: wait a second and retry), got " + response.status);
+        client.assert(response.body.orderId === client.global.get("orderId"));
+        client.assert(response.body.payCents >= 300, "at least the base pay");
+        client.assert(response.body.secondsLeft > 0); }); %}
+
+### The store screen sees it is on offer
 GET http://localhost:8090/api/couriers/orders/{{orderId}}/assignment
 Authorization: Bearer {{pickerToken}}
 
-> {% client.global.set("assignmentId", response.body.id);
-    client.test("our courier is assigned", () => { client.assert(response.status === 200, "expected 200 (wait a second and retry), got " + response.status);
+> {% client.test("offered", () => { client.assert(response.status === 200); client.assert(response.body.status === "OFFERED"); }); %}
+
+### The courier accepts (within 30 s)
+POST http://localhost:8090/api/couriers/me/offers/{{assignmentId}}/accept
+Authorization: Bearer {{courierToken}}
+
+> {% client.test("our courier is assigned", () => { client.assert(response.status === 200, "expected 200 (410 = too slow, the order moved on), got " + response.status);
         client.assert(response.body.status === "ASSIGNED");
         client.assert(response.body.courierId === client.global.get("courierId"), "the nearest courier got it"); }); %}
 
@@ -215,5 +230,5 @@ GET http://localhost:8090/api/couriers/me
 ### Through the gateway (after logging in at http://localhost:8080 in the browser, open this there):
 ### http://localhost:8080/api/couriers/stats  (needs PICKER or ADMIN; admin@quickdrop.dev works)
 
-### Prometheus metrics (public): courier_dispatch_total, courier_couriers, courier_waiting_orders, ...
+### Prometheus metrics (public): courier_dispatch_total, courier_offer_answers_total, courier_couriers, courier_waiting_orders, ...
 GET http://localhost:8090/metrics

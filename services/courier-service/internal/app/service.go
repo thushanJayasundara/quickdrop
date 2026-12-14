@@ -11,23 +11,40 @@ import (
 	"github.com/thushanJayasundara/quickdrop/services/courier-service/internal/domain"
 )
 
+// DispatchMode decides how an order reaches a courier.
+type DispatchMode string
+
+const (
+	// ModeOffer: the nearest free courier gets an offer (pay, km, countdown) and accepts or
+	// declines; a "no" or a timeout moves it to the next courier. The default.
+	ModeOffer DispatchMode = "OFFER"
+	// ModeAuto: the nearest free courier is assigned at once, without asking.
+	ModeAuto DispatchMode = "AUTO"
+)
+
 // Config holds the dispatch knobs.
 type Config struct {
-	SearchRadiusMeters float64       // only couriers this close to the pickup are asked
-	MaxCandidates      int           // how many of the nearest couriers we try before waiting
-	MaxPositionAge     time.Duration // older positions are ignored (phone lost signal, app closed)
+	Mode               DispatchMode
+	SearchRadiusMeters float64         // only couriers this close to the pickup are asked
+	MaxCandidates      int             // how many of the nearest couriers we try before waiting
+	MaxPositionAge     time.Duration   // older positions are ignored (phone lost signal, app closed)
+	OfferTTL           time.Duration   // how long a courier has to answer an offer
+	Pay                domain.PayRules // what a courier earns per delivery
 }
 
-// DefaultConfig fits a city dark store: 5 km, 10 tries, positions younger than 2 minutes.
+// DefaultConfig fits a city dark store: offers, 5 km, 10 tries, positions younger than 2 minutes,
+// 30 seconds to answer, €3.00 + €0.80/km.
 func DefaultConfig() Config {
-	return Config{SearchRadiusMeters: 5000, MaxCandidates: 10, MaxPositionAge: 2 * time.Minute}
+	return Config{Mode: ModeOffer, SearchRadiusMeters: 5000, MaxCandidates: 10, MaxPositionAge: 2 * time.Minute,
+		OfferTTL: 30 * time.Second, Pay: domain.DefaultPayRules()}
 }
 
 // Observer receives what happened, for metrics. NoObserver ignores it.
 type Observer interface {
-	Dispatched(outcome string, distanceMeters float64) // outcome: assigned | waiting
+	Dispatched(outcome string, distanceMeters float64) // outcome: assigned | offered | waiting
 	ClaimLost(reason string)                           // reason: conflict | stale_hint
 	OrderEvent(outcome string)                         // a fulfillment event was handled
+	OfferAnswered(answer string)                       // answer: accepted | declined | expired | offline | cancelled
 }
 
 type NoObserver struct{}
@@ -35,6 +52,7 @@ type NoObserver struct{}
 func (NoObserver) Dispatched(string, float64) {}
 func (NoObserver) ClaimLost(string)           {}
 func (NoObserver) OrderEvent(string)          {}
+func (NoObserver) OfferAnswered(string)       {}
 
 // Service implements the courier use cases.
 type Service struct {
@@ -85,8 +103,17 @@ func (s *Service) GoOnline(ctx context.Context, courierID, name string, vehicle 
 	return out, nil
 }
 
-// GoOffline ends a shift (refused during a delivery).
+// GoOffline ends a shift (refused during a delivery). An open offer is handed back at once,
+// so the order does not wait for the timeout of someone who left.
 func (s *Service) GoOffline(ctx context.Context, courierID string) (*domain.Courier, error) {
+	if a, err := s.store.OfferForCourier(ctx, courierID); err == nil {
+		if err := s.answerNo(ctx, a.ID, courierID, DeclineOffline); err != nil && !errors.Is(err, domain.ErrNoOpenOffer) &&
+			!errors.Is(err, domain.ErrNotYourOffer) {
+			return nil, err
+		}
+	} else if !errors.Is(err, domain.ErrNotFound) {
+		return nil, err
+	}
 	var out *domain.Courier
 	err := s.store.Transact(ctx, func(ctx context.Context, tx Tx) error {
 		c, err := tx.Courier(ctx, courierID)
@@ -227,11 +254,13 @@ func (s *Service) Stats(ctx context.Context) (Stats, error) {
 type DispatchRequest struct {
 	OrderID   string
 	OrderType domain.OrderType
-	PickupID  string // store id or venue id
+	PickupID  string        // store id or venue id
+	Dropoff   *domain.Point // the customer's door, when the order says (restaurant orders); counts for the pay
 }
 
-// Dispatch finds the nearest free courier for an order. Safe to call twice for the same
-// order (Kafka may deliver an event again): the second call returns the first assignment.
+// Dispatch finds the nearest free courier for an order: an offer to them (ModeOffer) or an
+// assignment (ModeAuto). Safe to call twice for the same order (Kafka may deliver an event
+// again): the second call returns the first assignment.
 // If nobody is free, the assignment stays WAITING and RetryWaiting tries again later.
 func (s *Service) Dispatch(ctx context.Context, req DispatchRequest) (*domain.Assignment, error) {
 	if existing, err := s.store.AssignmentForOrder(ctx, req.OrderID); err == nil {
@@ -243,7 +272,7 @@ func (s *Service) Dispatch(ctx context.Context, req DispatchRequest) (*domain.As
 	if err != nil {
 		return nil, fmt.Errorf("pickup %s: %w", req.PickupID, err)
 	}
-	a := domain.NewAssignment(s.newID(), req.OrderID, req.OrderType, pickup, s.now())
+	a := domain.NewAssignment(s.newID(), req.OrderID, req.OrderType, pickup, req.Dropoff, s.now())
 	err = s.store.Transact(ctx, func(ctx context.Context, tx Tx) error {
 		return tx.InsertAssignment(ctx, a)
 	})
@@ -253,7 +282,16 @@ func (s *Service) Dispatch(ctx context.Context, req DispatchRequest) (*domain.As
 	if err != nil {
 		return nil, err
 	}
-	return s.tryAssign(ctx, a.ID)
+	return s.findCourier(ctx, a.ID, false)
+}
+
+// findCourier is the mode switch. newRound: may couriers who said no be asked again
+// (only from the retry job, so a "no" is never followed at once by the same offer).
+func (s *Service) findCourier(ctx context.Context, assignmentID string, newRound bool) (*domain.Assignment, error) {
+	if s.cfg.Mode == ModeAuto {
+		return s.tryAssign(ctx, assignmentID)
+	}
+	return s.tryOffer(ctx, assignmentID, newRound)
 }
 
 // RetryWaiting gives waiting orders another chance (called by a job every few seconds).
@@ -264,12 +302,12 @@ func (s *Service) RetryWaiting(ctx context.Context, limit int) (assigned int, er
 		return 0, err
 	}
 	for _, w := range waiting {
-		a, err := s.tryAssign(ctx, w.ID)
+		a, err := s.findCourier(ctx, w.ID, true)
 		if err != nil {
 			s.log.ErrorContext(ctx, "retry dispatch failed", "order", w.OrderID, "err", err)
 			continue
 		}
-		if a.Status == domain.AssignmentAssigned {
+		if a.Status == domain.AssignmentAssigned || a.Status == domain.AssignmentOffered {
 			assigned++
 		}
 	}
@@ -317,10 +355,14 @@ func (s *Service) tryAssign(ctx context.Context, assignmentID string) (*domain.A
 			return nil, err
 		}
 	}
-	// Nobody could take it: remember the attempt and wait for the next retry.
+	return s.noteNobody(ctx, a.ID)
+}
+
+// noteNobody: nobody could take it. Remember the attempt and wait for the next retry.
+func (s *Service) noteNobody(ctx context.Context, assignmentID string) (*domain.Assignment, error) {
 	var waiting *domain.Assignment
-	err = s.store.Transact(ctx, func(ctx context.Context, tx Tx) error {
-		w, err := tx.Assignment(ctx, a.ID)
+	err := s.store.Transact(ctx, func(ctx context.Context, tx Tx) error {
+		w, err := tx.Assignment(ctx, assignmentID)
 		if err != nil {
 			return err
 		}
@@ -421,6 +463,9 @@ func (s *Service) CancelOrder(ctx context.Context, orderID, reason string) (*dom
 	a, err = s.changeAssignment(ctx, a.ID, func(a *domain.Assignment, tx Tx, now time.Time) (string, error) {
 		if a.Status == domain.AssignmentCancelled {
 			return "", nil // cancelled before: nothing new
+		}
+		if a.Status == domain.AssignmentOffered {
+			s.observer.OfferAnswered("cancelled")
 		}
 		if err := a.Cancel(reason, now); err != nil {
 			return "", err

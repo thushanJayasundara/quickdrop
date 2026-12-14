@@ -1,8 +1,8 @@
 // Package simulator drives fake couriers so the demo has a live map without real phones.
 //
 // It is an inbound adapter like the REST API: it calls the same use cases a courier app would
-// (go online, send location, arrived, delivered). No shortcuts into the database, so the
-// simulated couriers follow exactly the same rules as real ones.
+// (go online, send location, answer offers, arrived, delivered). No shortcuts into the database,
+// so the simulated couriers follow exactly the same rules as real ones.
 package simulator
 
 import (
@@ -14,6 +14,7 @@ import (
 	"math/rand"
 	"time"
 
+	"github.com/thushanJayasundara/quickdrop/services/courier-service/internal/app"
 	"github.com/thushanJayasundara/quickdrop/services/courier-service/internal/domain"
 )
 
@@ -24,6 +25,9 @@ type Service interface {
 	CurrentAssignment(ctx context.Context, courierID string) (*domain.Assignment, error)
 	Arrive(ctx context.Context, courierID, assignmentID string) (*domain.Assignment, error)
 	Deliver(ctx context.Context, courierID, assignmentID string) (*domain.Assignment, error)
+	CurrentOffer(ctx context.Context, courierID string) (app.OfferView, error)
+	AcceptOffer(ctx context.Context, courierID, assignmentID string) (*domain.Assignment, error)
+	DeclineOffer(ctx context.Context, courierID, assignmentID string) error
 }
 
 type Config struct {
@@ -32,6 +36,9 @@ type Config struct {
 	Tick     time.Duration  // how often they move and report
 	Speedup  float64        // 5 = five times faster than real life, so a demo takes minutes
 	Seed     int64          // same seed, same routes (tests)
+	// AcceptRate: how often a bot says yes to an offer (0..1). 0 means the default, 0.8;
+	// use a negative value for "never" (tests).
+	AcceptRate float64
 }
 
 // ArriveWithinMeters: GPS is never exact; this close counts as "there".
@@ -52,13 +59,17 @@ type bot struct {
 	pos        domain.Point
 	target     domain.Point // where a free courier cruises to
 	dropFor    string       // assignment the dropoff belongs to
-	dropoff    domain.Point // the customer's door (invented: fulfillment has no addresses yet)
+	dropoff    domain.Point // the customer's door (from the order, or invented: grocery orders have no address yet)
 	waitLogged string       // assignment we already logged "waiting at the store" for
+	thinking   string       // the offer this bot saw last tick: it answers on the next one, like a person
 }
 
 func New(svc Service, cfg Config, log *slog.Logger) *Simulator {
 	if cfg.Speedup <= 0 {
 		cfg.Speedup = 1
+	}
+	if cfg.AcceptRate == 0 {
+		cfg.AcceptRate = 0.8
 	}
 	s := &Simulator{svc: svc, cfg: cfg, log: log.With("component", "simulator"), rnd: rand.New(rand.NewSource(cfg.Seed))}
 	if len(cfg.Homes) == 0 {
@@ -129,7 +140,10 @@ func (s *Simulator) stepBot(ctx context.Context, b *bot, dt time.Duration) error
 	meters := b.vehicle.SpeedMetersPerSecond() * dt.Seconds() * s.cfg.Speedup
 	a, err := s.svc.CurrentAssignment(ctx, b.id)
 	switch {
-	case errors.Is(err, domain.ErrNotFound): // free: cruise in its own area, waiting for an order
+	case errors.Is(err, domain.ErrNotFound): // free: answer an offer, or cruise in its own area
+		if err := s.answerOffer(ctx, b); err != nil {
+			return err
+		}
 		if b.target == (domain.Point{}) || b.pos.DistanceMeters(b.target) < ArriveWithinMeters {
 			b.target = randomAround(s.rnd, b.home, 200, 2500)
 		}
@@ -156,6 +170,9 @@ func (s *Simulator) stepBot(ctx context.Context, b *bot, dt time.Duration) error
 	case a.Status == domain.AssignmentPickedUp: // ride to the customer
 		if b.dropFor != a.ID {
 			b.dropFor, b.dropoff = a.ID, randomAround(s.rnd, a.Pickup, 800, 3000)
+			if a.Dropoff != nil {
+				b.dropFor, b.dropoff = a.ID, *a.Dropoff // the real customer's door (restaurant orders)
+			}
 		}
 		b.pos = MoveToward(b.pos, b.dropoff, meters)
 		if b.pos.DistanceMeters(b.dropoff) <= ArriveWithinMeters {
@@ -167,6 +184,40 @@ func (s *Simulator) stepBot(ctx context.Context, b *bot, dt time.Duration) error
 		}
 	}
 	return s.svc.UpdateLocation(ctx, b.id, b.pos)
+}
+
+// answerOffer: a free bot with an offer looks at it for one tick, then mostly accepts
+// (AcceptRate) and sometimes declines, so the demo also shows offers moving to the next courier.
+func (s *Simulator) answerOffer(ctx context.Context, b *bot) error {
+	v, err := s.svc.CurrentOffer(ctx, b.id)
+	if errors.Is(err, domain.ErrNotFound) {
+		b.thinking = ""
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	a := v.Assignment
+	if b.thinking != a.ID {
+		b.thinking = a.ID // first look: decide next tick
+		return nil
+	}
+	b.thinking = ""
+	if s.rnd.Float64() < s.cfg.AcceptRate {
+		_, err = s.svc.AcceptOffer(ctx, b.id, a.ID)
+		if err == nil {
+			s.log.Info("offer accepted", "courier", b.name, "order", a.OrderID, "pay_cents", a.PayCents, "trip_m", a.Trip.TotalMeters())
+		}
+	} else {
+		err = s.svc.DeclineOffer(ctx, b.id, a.ID)
+		if err == nil {
+			s.log.Info("offer declined", "courier", b.name, "order", a.OrderID)
+		}
+	}
+	if errors.Is(err, domain.ErrOfferExpired) || errors.Is(err, domain.ErrNoOpenOffer) || errors.Is(err, domain.ErrNotYourOffer) {
+		return nil // too slow, or the order was cancelled: nothing to do
+	}
+	return err
 }
 
 // MoveToward goes at most meters from `from` toward `to`, in a straight line.

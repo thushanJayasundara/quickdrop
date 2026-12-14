@@ -6,6 +6,7 @@ import com.quickdrop.notification.application.ForbiddenOperationException;
 import com.quickdrop.notification.application.TrackingNotFoundException;
 import com.quickdrop.notification.application.port.in.TrackOrderUseCase;
 import com.quickdrop.notification.application.port.in.TrackingUpdate;
+import com.quickdrop.notification.application.port.in.WatchOffersUseCase;
 import com.quickdrop.notification.domain.Viewer;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
@@ -35,9 +36,11 @@ import java.util.stream.Collectors;
  * client → {"type":"subscribe","orderId":"…"}   server → {"type":"snapshot","order":{…}}  then {"type":"update","order":{…}} …
  * client → {"type":"unsubscribe","orderId":"…"}
  * client → {"type":"ping"}                       server → {"type":"pong"}
+ * client → {"type":"watch-offers"}               server → {"type":"watching-offers"}  then {"type":"offer","offer":{…}} …
  * errors  → {"type":"error","orderId":"…","code":"NOT_FOUND|FORBIDDEN|BAD_REQUEST|TOO_MANY","message":"…"}
  * </pre>
  * NOT_FOUND right after checkout is normal (the first event is still on its way): retry in a second.
+ * watch-offers is for couriers only, and always for their own offers (the token's subject).
  */
 public class TrackingWebSocketHandler extends TextWebSocketHandler {
 
@@ -45,19 +48,25 @@ public class TrackingWebSocketHandler extends TextWebSocketHandler {
 
     private final TrackOrderUseCase tracking;
     private final SubscriptionRegistry registry;
+    private final WatchOffersUseCase offers;
+    private final RiderRegistry riders;
     private final ObjectMapper json;
     private final MeterRegistry meters;
     private final Map<String, Subscriber> subscribers = new ConcurrentHashMap<>();
     private final AtomicInteger open = new AtomicInteger();
 
-    public TrackingWebSocketHandler(TrackOrderUseCase tracking, SubscriptionRegistry registry, ObjectMapper json,
-                                    MeterRegistry meters) {
+    public TrackingWebSocketHandler(TrackOrderUseCase tracking, SubscriptionRegistry registry,
+                                    WatchOffersUseCase offers, RiderRegistry riders,
+                                    ObjectMapper json, MeterRegistry meters) {
         this.tracking = tracking;
         this.registry = registry;
+        this.offers = offers;
+        this.riders = riders;
         this.json = json;
         this.meters = meters;
         meters.gauge("notification_ws_sessions", open);
         meters.gauge("notification_ws_watched_orders", registry, SubscriptionRegistry::watchedOrders);
+        meters.gauge("notification_ws_watching_couriers", riders, RiderRegistry::watchingCouriers);
     }
 
     @Override
@@ -83,7 +92,20 @@ public class TrackingWebSocketHandler extends TextWebSocketHandler {
             case "subscribe" -> subscribe(session, me, in);
             case "unsubscribe" -> orderId(me, in).ifPresent(id -> registry.unsubscribe(me, id));
             case "ping" -> send(me, Map.of("type", "pong"));
-            default -> error(me, null, "BAD_REQUEST", "type must be subscribe, unsubscribe or ping");
+            case "watch-offers" -> watchOffers(session, me);
+            default -> error(me, null, "BAD_REQUEST", "type must be subscribe, unsubscribe, watch-offers or ping");
+        }
+    }
+
+    /** A courier's app asks to hear about orders offered to them. Only their own: the id comes from the token. */
+    private void watchOffers(WebSocketSession session, Subscriber me) throws IOException {
+        Viewer viewer = viewer(session);
+        try {
+            riders.watch(me, offers.offersFor(viewer));
+            send(me, Map.of("type", "watching-offers"));
+        } catch (ForbiddenOperationException e) {
+            log.info("refused offers to {}", viewer.subject());
+            error(me, null, "FORBIDDEN", "only couriers receive offers");
         }
     }
 
@@ -121,6 +143,7 @@ public class TrackingWebSocketHandler extends TextWebSocketHandler {
         Subscriber me = subscribers.remove(session.getId());
         if (me != null) {
             registry.remove(me);
+            riders.remove(me);
             open.decrementAndGet();
         }
     }

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.quickdrop.notification.application.port.in.CourierLocation;
 import com.quickdrop.notification.application.port.in.DispatchEvent;
+import com.quickdrop.notification.application.port.in.OfferEvent;
 import com.quickdrop.notification.application.port.in.OrderEvent;
 import com.quickdrop.notification.domain.CourierPosition;
 import com.quickdrop.notification.domain.DeliveryStatus;
@@ -12,6 +13,7 @@ import com.quickdrop.notification.domain.OrderStatus;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -26,6 +28,10 @@ public class EventDecoder {
             "CourierArrived", DeliveryStatus.AT_PICKUP,
             "DeliveryCompleted", DeliveryStatus.DELIVERED,
             "DispatchCancelled", DeliveryStatus.CANCELLED);
+
+    /** courier.dispatch event types that open or close an offer on a courier's app. */
+    private static final Set<String> OFFER_TYPES = Set.of(
+            "CourierOffered", "OfferDeclined", "CourierAssigned", "DispatchCancelled");
 
     private final ObjectMapper json;
 
@@ -54,6 +60,29 @@ public class EventDecoder {
             Integer eta = p.hasNonNull("etaSeconds") && p.get("etaSeconds").asInt() > 0 ? p.get("etaSeconds").asInt() : null;
             return Optional.of(new DispatchEvent(type, uuid(p, "orderId"), p.path("courierId").asText(null),
                     status, eta, occurredAt(env)));
+        });
+    }
+
+    /** Empty for event types that have nothing to do with offers. */
+    public Optional<OfferEvent> offerEvent(String value) {
+        return decode(value, (env, p) -> {
+            String type = text(env, "eventType");
+            if (!OFFER_TYPES.contains(type)) {
+                return Optional.empty();
+            }
+            return Optional.of(new OfferEvent(type,
+                    optionalUuid(p, "assignmentId"),
+                    uuid(p, "orderId"),
+                    p.path("orderType").asText(null),
+                    p.path("offeredTo").asText(null),
+                    p.path("courierId").asText(null),
+                    p.path("declineReason").asText(null),
+                    p.path("payCents").asLong(0),
+                    p.path("toPickupMeters").asInt(0),
+                    p.path("toDropoffMeters").asInt(0),
+                    p.path("tripMeters").asInt(0),
+                    p.hasNonNull("offerExpiresAt") ? Instant.parse(p.get("offerExpiresAt").asText()) : null,
+                    occurredAt(env)));
         });
     }
 

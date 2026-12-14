@@ -6,6 +6,7 @@ import (
 	"context"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/thushanJayasundara/quickdrop/services/courier-service/internal/app"
 	"github.com/thushanJayasundara/quickdrop/services/courier-service/internal/domain"
@@ -99,6 +100,33 @@ func (s *Store) WaitingAssignments(_ context.Context, limit int) ([]*domain.Assi
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (s *Store) OfferForCourier(_ context.Context, courierID string) (*domain.Assignment, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, a := range s.data.assignments {
+		if a.Status == domain.AssignmentOffered && a.Offer.CourierID == courierID {
+			return &a, nil
+		}
+	}
+	return nil, domain.ErrNotFound
+}
+
+func (s *Store) ExpiredOffers(_ context.Context, now time.Time, limit int) ([]*domain.Assignment, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []*domain.Assignment
+	for _, a := range s.data.assignments {
+		if a.Status == domain.AssignmentOffered && !a.Offer.ExpiresAt.After(now) {
+			out = append(out, &a)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Offer.ExpiresAt.Before(out[j].Offer.ExpiresAt) })
 	if len(out) > limit {
 		out = out[:limit]
 	}
@@ -245,7 +273,15 @@ func (t *tx) UpdateAssignment(_ context.Context, a *domain.Assignment) error {
 	if stored.Version != a.Version {
 		return domain.ErrConflict
 	}
+	if a.Status == domain.AssignmentOffered { // like the unique index in Postgres: one open offer per courier
+		for id, other := range t.d.assignments {
+			if id != a.ID && other.Status == domain.AssignmentOffered && other.Offer.CourierID == a.Offer.CourierID {
+				return domain.ErrConflict
+			}
+		}
+	}
 	a.Version++
+	a.DeclinedBy = append([]string(nil), a.DeclinedBy...) // no slice shared with the caller
 	t.d.assignments[a.ID] = *a
 	return nil
 }

@@ -54,6 +54,9 @@ func New(svc *app.Service, log *slog.Logger, guard Guard) http.Handler {
 	mux.Handle("GET /api/couriers/me/assignment", route(couriers, h.myAssignment))
 	mux.Handle("POST /api/couriers/me/assignments/{assignmentId}/arrived", route(couriers, h.arrived))
 	mux.Handle("POST /api/couriers/me/assignments/{assignmentId}/delivered", route(couriers, h.delivered))
+	mux.Handle("GET /api/couriers/me/offer", route(couriers, h.myOffer))
+	mux.Handle("POST /api/couriers/me/offers/{assignmentId}/accept", route(couriers, h.acceptOffer))
+	mux.Handle("POST /api/couriers/me/offers/{assignmentId}/decline", route(couriers, h.declineOffer))
 
 	// store screen and ops dashboard
 	mux.Handle("GET /api/couriers/orders/{orderId}/assignment", route(store, h.assignmentForOrder))
@@ -98,19 +101,41 @@ type courierResponse struct {
 }
 
 type assignmentResponse struct {
-	ID             string       `json:"id"`
-	OrderID        string       `json:"orderId"`
-	OrderType      string       `json:"orderType"`
-	PickupID       string       `json:"pickupId"`
-	Pickup         domain.Point `json:"pickup"`
-	Status         string       `json:"status"`
-	CourierID      string       `json:"courierId,omitempty"`
-	DistanceMeters int          `json:"distanceMeters,omitempty"`
-	ETASeconds     int          `json:"etaSeconds,omitempty"`
-	Attempts       int          `json:"attempts"`
-	CancelReason   string       `json:"cancelReason,omitempty"`
-	CreatedAt      time.Time    `json:"createdAt"`
-	AssignedAt     *time.Time   `json:"assignedAt,omitempty"`
+	ID             string        `json:"id"`
+	OrderID        string        `json:"orderId"`
+	OrderType      string        `json:"orderType"`
+	PickupID       string        `json:"pickupId"`
+	Pickup         domain.Point  `json:"pickup"`
+	Status         string        `json:"status"`
+	CourierID      string        `json:"courierId,omitempty"`
+	DistanceMeters int           `json:"distanceMeters,omitempty"`
+	ETASeconds     int           `json:"etaSeconds,omitempty"`
+	Attempts       int           `json:"attempts"`
+	CancelReason   string        `json:"cancelReason,omitempty"`
+	Dropoff        *domain.Point `json:"dropoff,omitempty"`
+	PayCents       int64         `json:"payCents,omitempty"`
+	TripMeters     int           `json:"tripMeters,omitempty"`
+	Offers         int           `json:"offers,omitempty"`
+	CreatedAt      time.Time     `json:"createdAt"`
+	AssignedAt     *time.Time    `json:"assignedAt,omitempty"`
+}
+
+// offerResponse is the card the courier app shows: what, where, how far, how much, how long to decide.
+type offerResponse struct {
+	AssignmentID    string        `json:"assignmentId"`
+	OrderID         string        `json:"orderId"`
+	OrderType       string        `json:"orderType"`
+	PickupID        string        `json:"pickupId"`
+	PickupName      string        `json:"pickupName,omitempty"`
+	Pickup          domain.Point  `json:"pickup"`
+	Dropoff         *domain.Point `json:"dropoff,omitempty"` // omitted when the customer's address is not known
+	ToPickupMeters  int           `json:"toPickupMeters"`
+	ToDropoffMeters int           `json:"toDropoffMeters"` // 0 when the customer's address is not known
+	TripMeters      int           `json:"tripMeters"`
+	PayCents        int64         `json:"payCents"`
+	Currency        string        `json:"currency"`
+	ExpiresAt       time.Time     `json:"expiresAt"`
+	SecondsLeft     int           `json:"secondsLeft"` // so a phone with a wrong clock still counts down right
 }
 
 type nearbyResponse struct {
@@ -241,6 +266,49 @@ func (h *Handler) delivered(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// GET /api/couriers/me/offer → the order offered to me right now, or 204 (nothing on offer).
+// 204 instead of 404: the app asks every few seconds and "nothing" is the normal answer.
+func (h *Handler) myOffer(w http.ResponseWriter, r *http.Request) {
+	p, ok := principal(w, r)
+	if !ok {
+		return
+	}
+	v, err := h.svc.CurrentOffer(r.Context(), p.Subject)
+	if errors.Is(err, domain.ErrNotFound) {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	a := v.Assignment
+	writeJSON(w, http.StatusOK, offerResponse{
+		AssignmentID: a.ID, OrderID: a.OrderID, OrderType: string(a.OrderType), PickupID: a.PickupID,
+		PickupName: v.PickupName, Pickup: a.Pickup, Dropoff: a.Dropoff,
+		ToPickupMeters: a.Trip.ToPickupMeters, ToDropoffMeters: a.Trip.ToDropoffMeters, TripMeters: a.Trip.TotalMeters(),
+		PayCents: a.PayCents, Currency: "EUR", ExpiresAt: a.Offer.ExpiresAt, SecondsLeft: a.Offer.SecondsLeft(time.Now()),
+	})
+}
+
+// POST /api/couriers/me/offers/{assignmentId}/accept → the assignment (now ASSIGNED to me)
+func (h *Handler) acceptOffer(w http.ResponseWriter, r *http.Request) {
+	if p, id, ok := principalAndID(w, r, "assignmentId"); ok {
+		h.replyAssignment(w)(h.svc.AcceptOffer(r.Context(), p.Subject, id))
+	}
+}
+
+// POST /api/couriers/me/offers/{assignmentId}/decline → 204; the order goes to the next courier
+func (h *Handler) declineOffer(w http.ResponseWriter, r *http.Request) {
+	if p, id, ok := principalAndID(w, r, "assignmentId"); ok {
+		if err := h.svc.DeclineOffer(r.Context(), p.Subject, id); err != nil {
+			h.fail(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
 // --- store screen and ops ------------------------------------------------------------------
 
 // GET /api/couriers/orders/{orderId}/assignment: who is coming for this bag, and when?
@@ -349,8 +417,8 @@ func (h *Handler) dispatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	code := http.StatusOK
-	if a.Status == domain.AssignmentWaiting {
-		code = http.StatusAccepted // no courier yet: the retry job keeps looking
+	if a.Status == domain.AssignmentWaiting || a.Status == domain.AssignmentOffered {
+		code = http.StatusAccepted // no courier yet: offered to one, or the retry job keeps looking
 	}
 	writeJSON(w, code, toAssignment(a))
 }
@@ -377,8 +445,10 @@ func (h *Handler) fail(w http.ResponseWriter, err error) {
 	case errors.Is(err, domain.ErrInvalidLocation), errors.Is(err, domain.ErrInvalidVehicle),
 		errors.Is(err, domain.ErrInvalidOrderType):
 		problem(w, http.StatusUnprocessableEntity, "Invalid input", err.Error())
-	case errors.Is(err, domain.ErrNotYourAssignment):
+	case errors.Is(err, domain.ErrNotYourAssignment), errors.Is(err, domain.ErrNotYourOffer):
 		problem(w, http.StatusForbidden, "Forbidden", err.Error())
+	case errors.Is(err, domain.ErrOfferExpired), errors.Is(err, domain.ErrNoOpenOffer):
+		problem(w, http.StatusGone, "Offer closed", err.Error()) // too late, or cancelled: the app closes the card
 	case errors.Is(err, domain.ErrCourierOffline), errors.Is(err, domain.ErrActiveDelivery),
 		errors.Is(err, domain.ErrInvalidTransition), errors.Is(err, domain.ErrConflict),
 		errors.Is(err, domain.ErrAlreadyPickedUp), errors.Is(err, domain.ErrCourierNotAvailable):
@@ -402,7 +472,8 @@ func (h *Handler) courierJSON(r *http.Request, c *domain.Courier) courierRespons
 func toAssignment(a *domain.Assignment) assignmentResponse {
 	out := assignmentResponse{ID: a.ID, OrderID: a.OrderID, OrderType: string(a.OrderType), PickupID: a.PickupID,
 		Pickup: a.Pickup, Status: string(a.Status), CourierID: a.CourierID, DistanceMeters: a.DistanceMeters,
-		ETASeconds: a.ETASeconds, Attempts: a.Attempts, CancelReason: a.CancelReason, CreatedAt: a.CreatedAt}
+		ETASeconds: a.ETASeconds, Attempts: a.Attempts, CancelReason: a.CancelReason, CreatedAt: a.CreatedAt,
+		Dropoff: a.Dropoff, PayCents: a.PayCents, TripMeters: a.Trip.TotalMeters(), Offers: a.Offers}
 	if !a.AssignedAt.IsZero() {
 		t := a.AssignedAt
 		out.AssignedAt = &t

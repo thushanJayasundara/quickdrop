@@ -191,6 +191,10 @@ type orderPayload struct {
 		Lat  float64 `json:"lat"`
 		Lng  float64 `json:"lng"`
 	} `json:"pickup"` // restaurant.orders OrderAccepted
+	Dropoff *struct {
+		Lat float64 `json:"lat"`
+		Lng float64 `json:"lng"`
+	} `json:"dropoff"` // restaurant.orders OrderAccepted: the customer's door
 }
 
 func decode(value []byte) (app.OrderEvent, error) {
@@ -221,6 +225,12 @@ func decode(value []byte) (app.OrderEvent, error) {
 			return app.OrderEvent{}, fmt.Errorf("bad pickup location: %w", err)
 		}
 		e.Pickup = &domain.Pickup{ID: p.Pickup.ID, Name: p.Pickup.Name, Point: point}
+	}
+	if p.Dropoff != nil {
+		// Only used for the courier's pay estimate: a broken address must not stop the delivery.
+		if point, err := domain.NewPoint(p.Dropoff.Lat, p.Dropoff.Lng); err == nil {
+			e.Dropoff = &point
+		}
 	}
 	return e, nil
 }

@@ -74,6 +74,17 @@ func (s *Store) WaitingAssignments(ctx context.Context, limit int) ([]*domain.As
 	return queryAssignments(ctx, s.pool, `WHERE status = 'WAITING' ORDER BY created_at, id LIMIT $1`, limit)
 }
 
+// OfferForCourier: the order this courier is deciding on right now.
+func (s *Store) OfferForCourier(ctx context.Context, courierID string) (*domain.Assignment, error) {
+	return getAssignment(ctx, s.pool, `WHERE offered_to = $1 AND status = 'OFFERED'`, courierID)
+}
+
+// ExpiredOffers: offers past their deadline (partial index idx_assignments_offer_deadline).
+func (s *Store) ExpiredOffers(ctx context.Context, now time.Time, limit int) ([]*domain.Assignment, error) {
+	return queryAssignments(ctx, s.pool,
+		`WHERE status = 'OFFERED' AND offer_expires_at <= $1 ORDER BY offer_expires_at, id LIMIT $2`, now, limit)
+}
+
 func (s *Store) Pickup(ctx context.Context, id string) (domain.Pickup, error) {
 	var p domain.Pickup
 	err := s.pool.QueryRow(ctx, `SELECT id, name, lat, lng FROM pickups WHERE id = $1`, id).
@@ -177,14 +188,20 @@ func (t *tx) UpdateCourier(ctx context.Context, c *domain.Courier) error {
 }
 
 func (t *tx) InsertAssignment(ctx context.Context, a *domain.Assignment) error {
+	dLat, dLng := dropoff(a)
 	_, err := t.q.Exec(ctx,
 		`INSERT INTO assignments (id, order_id, order_type, pickup_id, pickup_lat, pickup_lng, status, courier_id,
 		                          distance_meters, eta_seconds, attempts, cancel_reason, version,
-		                          created_at, assigned_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 1, $13, $14, $15)`,
+		                          created_at, assigned_at, updated_at,
+		                          dropoff_lat, dropoff_lng, offered_to, offered_at, offer_expires_at,
+		                          to_pickup_meters, to_dropoff_meters, pay_cents, offers, declined_by)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 1, $13, $14, $15,
+		         $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)`,
 		a.ID, a.OrderID, string(a.OrderType), a.PickupID, a.Pickup.Lat, a.Pickup.Lng, string(a.Status),
 		nullable(a.CourierID), a.DistanceMeters, a.ETASeconds, a.Attempts, nullable(a.CancelReason),
-		a.CreatedAt, nullableTime(a.AssignedAt), a.UpdatedAt)
+		a.CreatedAt, nullableTime(a.AssignedAt), a.UpdatedAt,
+		dLat, dLng, nullable(a.Offer.CourierID), nullableTime(a.Offer.OfferedAt), nullableTime(a.Offer.ExpiresAt),
+		a.Trip.ToPickupMeters, a.Trip.ToDropoffMeters, a.PayCents, a.Offers, declined(a))
 	if err := mapErr(err); err != nil {
 		return err // ErrConflict when the order already has an assignment
 	}
@@ -196,12 +213,17 @@ func (t *tx) UpdateAssignment(ctx context.Context, a *domain.Assignment) error {
 	tag, err := t.q.Exec(ctx,
 		`UPDATE assignments
 		    SET status = $3, courier_id = $4, distance_meters = $5, eta_seconds = $6, attempts = $7,
-		        cancel_reason = $8, assigned_at = $9, updated_at = $10, version = version + 1
+		        cancel_reason = $8, assigned_at = $9, updated_at = $10,
+		        offered_to = $11, offered_at = $12, offer_expires_at = $13,
+		        to_pickup_meters = $14, to_dropoff_meters = $15, pay_cents = $16, offers = $17, declined_by = $18,
+		        version = version + 1
 		  WHERE id = $1 AND version = $2`,
 		a.ID, a.Version, string(a.Status), nullable(a.CourierID), a.DistanceMeters, a.ETASeconds, a.Attempts,
-		nullable(a.CancelReason), nullableTime(a.AssignedAt), a.UpdatedAt)
+		nullable(a.CancelReason), nullableTime(a.AssignedAt), a.UpdatedAt,
+		nullable(a.Offer.CourierID), nullableTime(a.Offer.OfferedAt), nullableTime(a.Offer.ExpiresAt),
+		a.Trip.ToPickupMeters, a.Trip.ToDropoffMeters, a.PayCents, a.Offers, declined(a))
 	if err := mapErr(err); err != nil {
-		return err // ErrConflict also when the courier already has an active delivery (unique index)
+		return err // ErrConflict also when the courier already has an active delivery or an open offer (unique indexes)
 	}
 	if tag.RowsAffected() == 0 {
 		return t.missingOrConflict(ctx, `SELECT EXISTS (SELECT 1 FROM assignments WHERE id = $1)`, a.ID)
@@ -333,7 +355,9 @@ func scanCourier(row pgx.Row) (*domain.Courier, error) {
 }
 
 const assignmentColumns = `id, order_id, order_type, pickup_id, pickup_lat, pickup_lng, status, courier_id,
-	distance_meters, eta_seconds, attempts, cancel_reason, version, created_at, assigned_at, updated_at`
+	distance_meters, eta_seconds, attempts, cancel_reason, version, created_at, assigned_at, updated_at,
+	dropoff_lat, dropoff_lng, offered_to, offered_at, offer_expires_at,
+	to_pickup_meters, to_dropoff_meters, pay_cents, offers, declined_by`
 
 func getAssignment(ctx context.Context, q querier, where string, arg any) (*domain.Assignment, error) {
 	list, err := queryAssignments(ctx, q, where, arg)
@@ -356,17 +380,25 @@ func queryAssignments(ctx context.Context, q querier, tail string, args ...any) 
 	for rows.Next() {
 		var a domain.Assignment
 		var orderType, status string
-		var courierID, reason *string
-		var assignedAt *time.Time
+		var courierID, reason, offeredTo *string
+		var assignedAt, offeredAt, expiresAt *time.Time
+		var dLat, dLng *float64
 		if err := rows.Scan(&a.ID, &a.OrderID, &orderType, &a.PickupID, &a.Pickup.Lat, &a.Pickup.Lng, &status,
 			&courierID, &a.DistanceMeters, &a.ETASeconds, &a.Attempts, &reason, &a.Version,
-			&a.CreatedAt, &assignedAt, &a.UpdatedAt); err != nil {
+			&a.CreatedAt, &assignedAt, &a.UpdatedAt,
+			&dLat, &dLng, &offeredTo, &offeredAt, &expiresAt,
+			&a.Trip.ToPickupMeters, &a.Trip.ToDropoffMeters, &a.PayCents, &a.Offers, &a.DeclinedBy); err != nil {
 			return nil, err
 		}
 		a.OrderType, a.Status = domain.OrderType(orderType), domain.AssignmentStatus(status)
 		a.CourierID, a.CancelReason = deref(courierID), deref(reason)
-		if assignedAt != nil {
-			a.AssignedAt = *assignedAt
+		a.AssignedAt = derefTime(assignedAt)
+		if dLat != nil && dLng != nil {
+			a.Dropoff = &domain.Point{Lat: *dLat, Lng: *dLng}
+		}
+		a.Offer = domain.Offer{CourierID: deref(offeredTo), OfferedAt: derefTime(offeredAt), ExpiresAt: derefTime(expiresAt)}
+		if len(a.DeclinedBy) == 0 {
+			a.DeclinedBy = nil
 		}
 		out = append(out, &a)
 	}
@@ -409,6 +441,28 @@ func nullableTime(t time.Time) *time.Time {
 		return nil
 	}
 	return &t
+}
+
+func derefTime(t *time.Time) time.Time {
+	if t == nil {
+		return time.Time{}
+	}
+	return *t
+}
+
+func dropoff(a *domain.Assignment) (lat, lng *float64) {
+	if a.Dropoff == nil {
+		return nil, nil
+	}
+	return &a.Dropoff.Lat, &a.Dropoff.Lng
+}
+
+// declined is never nil: the column is NOT NULL (an empty array, not NULL).
+func declined(a *domain.Assignment) []string {
+	if a.DeclinedBy == nil {
+		return []string{}
+	}
+	return a.DeclinedBy
 }
 
 func deref(s *string) string {

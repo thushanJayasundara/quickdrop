@@ -36,6 +36,7 @@ type OrderEvent struct {
 	CourierID    string
 	CancelReason string
 	Pickup       *domain.Pickup // restaurant events only: where to collect the food
+	Dropoff      *domain.Point  // restaurant OrderAccepted: the customer's door (counts for the courier's pay)
 }
 
 // ErrPermanent marks a message that retrying cannot fix (broken message, or a business rule
@@ -132,7 +133,8 @@ func (s *Service) routeRestaurantEvent(ctx context.Context, e OrderEvent) (strin
 		if err := s.store.SavePickup(ctx, *e.Pickup, PickupKindRestaurant); err != nil {
 			return "", err // database hiccup: retry
 		}
-		_, err := s.Dispatch(ctx, DispatchRequest{OrderID: e.OrderID, OrderType: domain.OrderRestaurant, PickupID: e.Pickup.ID})
+		_, err := s.Dispatch(ctx, DispatchRequest{OrderID: e.OrderID, OrderType: domain.OrderRestaurant,
+			PickupID: e.Pickup.ID, Dropoff: e.Dropoff})
 		return OutcomeDispatched, err
 
 	case RestaurantOrderPickedUp:

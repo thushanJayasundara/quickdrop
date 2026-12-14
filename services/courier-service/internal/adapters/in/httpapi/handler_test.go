@@ -52,10 +52,19 @@ type api struct {
 	srv *httptest.Server
 }
 
+// newAPI runs in auto mode (assign at once); newOfferAPI in offer mode.
 func newAPI(t *testing.T) *api {
+	cfg := app.DefaultConfig()
+	cfg.Mode = app.ModeAuto
+	return newAPIWith(t, cfg)
+}
+
+func newOfferAPI(t *testing.T) *api { return newAPIWith(t, app.DefaultConfig()) }
+
+func newAPIWith(t *testing.T, cfg app.Config) *api {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	svc := app.NewService(memory.NewStore(domain.Pickup{ID: store, Name: "Vantaa-1", Point: domain.Point{Lat: 60.2925, Lng: 25.0440}}),
-		memory.NewPositions(), app.NoLocationStream{}, app.NoObserver{}, app.DefaultConfig(), time.Now, ids.New, log)
+		memory.NewPositions(), app.NoLocationStream{}, app.NoObserver{}, cfg, time.Now, ids.New, log)
 	srv := httptest.NewServer(httpapi.New(svc, log, testGuard))
 	t.Cleanup(srv.Close)
 	return &api{t: t, srv: srv}
@@ -255,5 +264,65 @@ func TestMapListsOnlineCouriersForStoreStaffOnly(t *testing.T) {
 	}
 	if code, _ := a.call(picker, "GET", "/api/couriers/map?lat=x&lng=25.044", nil); code != 400 {
 		t.Fatalf("bad lat: %d", code)
+	}
+}
+
+func TestOfferThroughTheAPI(t *testing.T) {
+	a := newOfferAPI(t)
+	a.online(aino, 60.2925, 25.0530) // ≈ 500 m from the store
+	a.online(bea, 60.3025, 25.0440)  // ≈ 1.1 km
+
+	if code, _ := a.call(aino, "GET", "/api/couriers/me/offer", nil); code != 204 {
+		t.Fatalf("no offer yet: %d, want 204", code)
+	}
+	order := ids.New()
+	code, d := a.call(admin, "POST", "/api/couriers/dispatch", map[string]any{"orderId": order, "orderType": "GROCERY", "pickupId": store})
+	if code != 202 || d["status"] != "OFFERED" {
+		t.Fatalf("dispatch: %d %v", code, d)
+	}
+	code, offer := a.call(aino, "GET", "/api/couriers/me/offer", nil)
+	if code != 200 || offer["orderId"] != order || offer["pickupName"] != "Vantaa-1" || offer["currency"] != "EUR" {
+		t.Fatalf("offer: %d %v", code, offer)
+	}
+	if offer["payCents"].(float64) < 300 || offer["toPickupMeters"].(float64) < 600 || offer["secondsLeft"].(float64) < 28 {
+		t.Fatalf("pay, distance and countdown: %v", offer)
+	}
+	id := offer["assignmentId"].(string)
+
+	// bea cannot answer aino's offer, and has none herself
+	if code, _ := a.call(bea, "POST", "/api/couriers/me/offers/"+id+"/accept", nil); code != 403 {
+		t.Fatalf("bea accepts aino's offer: %d, want 403", code)
+	}
+	if code, _ := a.call(bea, "GET", "/api/couriers/me/offer", nil); code != 204 {
+		t.Fatalf("bea has no offer: %d", code)
+	}
+
+	// aino declines: bea gets it
+	if code, _ := a.call(aino, "POST", "/api/couriers/me/offers/"+id+"/decline", nil); code != 204 {
+		t.Fatalf("decline: %d", code)
+	}
+	if code, _ := a.call(aino, "POST", "/api/couriers/me/offers/"+id+"/accept", nil); code != 403 {
+		t.Fatalf("accept after declining (now bea's offer): %d, want 403", code)
+	}
+	code, offer = a.call(bea, "GET", "/api/couriers/me/offer", nil)
+	if code != 200 || offer["assignmentId"] != id {
+		t.Fatalf("bea's offer: %d %v", code, offer)
+	}
+	code, got := a.call(bea, "POST", "/api/couriers/me/offers/"+id+"/accept", nil)
+	if code != 200 || got["status"] != "ASSIGNED" || got["courierId"] != bea.sub || got["payCents"] != offer["payCents"] {
+		t.Fatalf("accept: %d %v", code, got)
+	}
+	if code, got := a.call(bea, "GET", "/api/couriers/me/assignment", nil); code != 200 || got["id"] != id {
+		t.Fatalf("bea's delivery: %d %v", code, got)
+	}
+	// only couriers have offers
+	if code, _ := a.call(picker, "GET", "/api/couriers/me/offer", nil); code != 403 {
+		t.Fatalf("picker: %d, want 403", code)
+	}
+	if code, _ := a.call(bea, "POST", "/api/couriers/me/offers/"+id+"/decline", nil); code != 410 {
+		t.Fatalf("decline after accepting: %d, want 410 (no open offer)", code)
+	}
+	if code, _ := a.call(bea, "POST", "/api/couriers/me/offers/not-a-uuid/accept", nil); code != 400 {
+		t.Fatalf("bad id: %d, want 400", code)
 	}
 }
