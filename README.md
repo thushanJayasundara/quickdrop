@@ -114,17 +114,14 @@ GitHub Actions runs each service's tests only when that service's folder changes
 - [ ] bff-gateway (Java): login, routing, cookie → JWT
 - [x] **inventory-service** (Go): stock, atomic reservations, FEFO lots, ledger, gRPC + REST, outbox → Kafka, timeout job, JWT, metrics
 - [x] **fulfillment-service** (Go): orders, pick lists in walking order, short picks, packing; gRPC client to inventory (deadlines, retries), optimistic locking, outbox → Kafka, JWT, metrics
-- [ ] catalog-service (Kotlin): products, prices, markdowns
+- [x] catalog-service (Kotlin): products, prices, markdowns
 - [x] **replenishment-service** (Kotlin): forecasting, safety stock, reorder points, purchase orders; Kafka consumer (idempotent, DLQ), gRPC with a service account, Ktor REST, outbox → Kafka, metrics
-- [ ] courier-service (Go): live locations, nearest-courier dispatch
-- [ ] venue-service + order-service (Kotlin): restaurant delivery
-- [ ] notification-service (Java): live updates to the browser
-- [ ] React app: customer shop, restaurant view, picker screen, store ops dashboard, live map
-- [ ] One end-to-end test (Playwright), demo video
+- [x] courier-service (Go): live locations, nearest-courier dispatch
+- [x] venue-service + order-service (Kotlin): restaurant delivery
+- [x] notification-service (Java): live updates to the browser
+- [x] React app: customer shop, restaurant view, picker screen, store ops dashboard, live map
+- [x] One end-to-end test (Playwright), demo video
 
-### Next steps beyond the prototype
-
-Kubernetes manifests (Helm), mTLS between services, Kafka → Snowflake for analytics, real payments.
 
 ## License
 
